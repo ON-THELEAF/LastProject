@@ -205,6 +205,11 @@ def parse_json_obj(ans):
             for k, v in data.items() if str(k).strip() and v is not None} if isinstance(data, dict) else {}
 
 
+def label_items(got):
+    """AI가 고른 칸 중 이름이 글자 없이 숫자·기호뿐인 것(DOCX 줄 번호 '1'·'7.')은 칸이 아니다."""
+    return {k: v for k, v in got.items() if re.search(r"[가-힣A-Za-z]", k)}
+
+
 def custom_fields(model, proc, name, pages, lines_list, is_docx, check):
     """처음 보는 문서 종류 읽기(모든 쪽): AI가 쪽마다 칸을 골라 읽고(합쳐 15개까지) 모두 사용자 확인.
     저장해 둔 사용자 양식은 form_of()로 read_fields()를 탄다. -> (fields, 처음 보는 종류인지=True)"""
@@ -217,7 +222,7 @@ def custom_fields(model, proc, name, pages, lines_list, is_docx, check):
             got = parse_json_obj(ask_text(model, proc, docx_body(lines_list[i]) + "\n\n" + NEW_TYPE_Q, max_new=600))
         else:
             got = parse_json_obj(ask(model, proc, pages[i], with_ocr(NEW_TYPE_Q, lines_list[i]), max_new=600)[0])
-        for k, v in got.items():
+        for k, v in label_items(got).items():
             if k not in first and len(first) < 15:
                 first[k], page_of[k] = v, i + 1
     out = [{"key": lab, "label": lab, "kind": "text", "value": v, "status": "review",
@@ -230,11 +235,11 @@ class Cancelled(Exception):
     """사용자가 취소함: 읽던 문서는 버린다."""
 
 
-def process_document(paths, model, proc, ocr, deskew=False, stop=None, mode="field", want=None):
+def process_document(paths, model, proc, ocr, deskew=False, stop=None, mode="joint", want=None):
     """정답 없이 문서 하나를 처리한다. -> dict(source, files, route, doc_type, pages, fields[...], summary) 또는 error.
     fields 각 항목: key, label, kind, value, status('auto'=자동 확정 | 'review'=사람 확인), reason, candidates, page, line_box.
     stop: 부를 때마다 True면 Cancelled를 던진다(AI에게 묻기 전마다 확인).
-    mode: 'field' = 칸마다 묻기(+일부 칸 다시 읽기) | 'joint' = 쪽마다 두 번만 묻고 두 답이 다른 칸은 사용자 판단.
+    mode: 'joint'(기본, 2026-12-01 실측으로 결정) = 쪽마다 두 번만 묻고 두 답이 다른 칸은 사용자 판단 | 'field' = 칸마다 묻기.
     want: 사용자가 읽기 전에 고른 칸 이름들. 있으면 문서 종류와 상관없이 그 칸만 읽는다(없으면 AI가 정한 칸)."""
     def check():
         if stop and stop():

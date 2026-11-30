@@ -54,8 +54,8 @@ from Fuc.path_a_ocr.path_a_ocr import HERE, lines_xy, make_ocr, ocr_items  # noq
 from Fuc.path_b_vlm.path_b_vlm import HERE, OCR_NOTE, ask, garbled, load, with_ocr  # noqa: E402,F401
 from Fuc.pdf_text.pdf_text import PUA, TH, _dedupe, _join, _mark_flat, _mark_struck, _mark_watermark, _union_area, chars_of, diagnose_page, extract_text_layer, is_bad, is_hangul, is_pua, text_items, usable  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import deskew_angle, preprocess, render  # noqa: E402,F401
-from Fuc.read_pipeline.read_pipeline import COMPUTED, Cancelled, form_of, read_fields, DOC_FIELDS, DOC_TYPE_LABEL, DOC_TYPE_WORDS, EXPORT_COLUMNS, FIELD_LABEL, JOINT_PRE, LANG_CODE, LANG_LABEL, NEW_TYPE_Q, ROUTE_LABEL, STATUS_LABEL, SUPPORTED, TYPE_PRE, _field_page, ask_doc_type, custom_fields, detect_doc_type, docx_body, group_documents, joint_answers, joint_question, load_pages, main_run, parse_joint, parse_json_obj, process_document, read_pages, resolve_ai_type, text_question, type_question  # noqa: E402,F401
-from Fuc.scoring.scoring import GRADE_DROP, NUM_RE, REFUSAL, SEAL_TAIL, SHARE_RE, _digits, clean, grade_key, norm, owners_text, parse_owners, person_key, strip_seal  # noqa: E402,F401
+from Fuc.read_pipeline.read_pipeline import COMPUTED, Cancelled, form_of, read_fields, DOC_FIELDS, DOC_TYPE_LABEL, DOC_TYPE_WORDS, EXPORT_COLUMNS, FIELD_LABEL, JOINT_PRE, LANG_CODE, LANG_LABEL, NEW_TYPE_Q, ROUTE_LABEL, STATUS_LABEL, SUPPORTED, TYPE_PRE, _field_page, ask_doc_type, custom_fields, detect_doc_type, docx_body, group_documents, label_items, joint_answers, joint_question, load_pages, main_run, parse_joint, parse_json_obj, process_document, read_pages, resolve_ai_type, text_question, type_question  # noqa: E402,F401
+from Fuc.scoring.scoring import is_org, strip_org_title, GRADE_DROP, NUM_RE, REFUSAL, SEAL_TAIL, SHARE_RE, _digits, clean, grade_key, norm, owners_text, parse_owners, person_key, strip_seal  # noqa: E402,F401
 from Fuc.view.view import VIEW_HTML, image_payload, page_images, render_view  # noqa: E402,F401
 
 

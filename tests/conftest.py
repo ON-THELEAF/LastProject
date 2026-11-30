@@ -1,0 +1,42 @@
+"""테스트 공통: 엔진을 오프라인 설정으로 불러오고, 개인정보 없는 합성 문서(PDF·DOCX)를 만든다."""
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "Fuc"), str(ROOT / "SERVER")]
+
+import offline  # noqa: E402
+
+offline.ensure_offline()      # torch·paddle보다 먼저: 모델을 models\ 에서만 찾게
+
+import bridgedocs as bd  # noqa: E402,F401
+
+FONT = "C:/Windows/Fonts/malgun.ttf"
+
+
+def make_pdf(lines, path):
+    import pymupdf
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    for i, t in enumerate(lines):
+        if t:
+            page.insert_text((70, 90 + i * 24), t, fontsize=11, fontfile=FONT, fontname="malgun")
+    doc.save(path)
+    return path
+
+
+def make_docx(lines, path):
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    body = "".join(f'<w:p><w:r><w:t xml:space="preserve">{t}</w:t></w:r></w:p>' for t in lines)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:document {W}><w:body>{body}</w:body></w:document>')
+    return path
+
+
+@pytest.fixture
+def cert_lines():
+    return ["수 료 증", "성명: 김하늘", "과정명: 데이터 분석 실무 과정", "수료일: 2026년 10월 31일",
+            "증명서 번호: 제 2026-0417 호", "한빛직업능력개발원장"]

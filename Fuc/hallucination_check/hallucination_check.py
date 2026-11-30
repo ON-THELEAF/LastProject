@@ -169,7 +169,7 @@ NAME_SUFFIX = ("님", "귀하", "(인)")
 KO_PARTICLE = re.compile(r"(에|을|를|이|가|의|은|는|과|와|으로|로|에서)(?![가-힣a-z])")
 
 
-def standalone(kind, v, lines):
+def standalone(kind, v, lines, org=False):
     """값이 어느 줄에서든 따로 선 낱말로 보이면 True. '김민' ⊂ '김민준', '정보처리' ⊂ '정보처리기사'처럼 더 긴 낱말 안에만 있으면 False."""
     if kind == "name":
         chars = re.findall(r"[가-힣]", v)
@@ -183,6 +183,7 @@ def standalone(kind, v, lines):
             a, b = m.start(), m.end()
             left_ok = a == 0 or not t[a - 1].isalpha() or squash(t[:a]).endswith(labels)
             right_ok = (b == len(t) or not t[b].isalpha() or t[b:].startswith(NAME_SUFFIX)
+                        or org and re.match(r"\s*(장|총장|이사장|회장|사장)(?![가-힣])", t[b:])         # 기관 이름 + 직함
                         or (re.match(r"[가-힣]", t[b - 1]) and KO_PARTICLE.match(t, b)))          # …능력에 합격
             if left_ok and right_ok:
                 return True
@@ -281,7 +282,7 @@ def check_field(kind, key, value, lines, spec=None):
         pat = re.compile(r"(?<![0-9A-Za-z])" + spaced(squash(v)) + r"(?![0-9A-Za-z])")
         if not any(pat.search(lines[i]["text"]) for i, _ in occ if i >= 0):
             return out(True, "contradict", reason="더 긴 번호의 일부로만 보임(값이 잘렸을 수 있음)")
-    if kind in ("name", "person") and any(i >= 0 for i, _ in occ) and not standalone(kind, v, lines):
+    if kind in ("name", "person") and any(i >= 0 for i, _ in occ) and not standalone(kind, v, lines, is_org(spec)):
         return out(True, "contradict", reason="더 긴 이름의 일부로만 보임(값이 잘렸을 수 있음)")
     if spec.get("latest_near") and occ:
         # 소유자현황의 변동일자: '소유권…' 줄이나 그 바로 위 줄(이름·지분·날짜 줄)에 있어야 하고, 여러 명이면 가장 최근 날짜
@@ -652,4 +653,4 @@ def compute_checks(gt, docs, answers, cache, crops=None):
 # 함수 안에서만 쓰는 다른 기능의 이름: 맨 아래에서 불러온다(서로 부르는 기능끼리 순환해도 됨)
 from Fuc.path_b_vlm.path_b_vlm import ask  # noqa: E402,F401
 from Fuc.read_pipeline.read_pipeline import LANG_LABEL  # noqa: E402,F401
-from Fuc.scoring.scoring import NUM_RE, SHARE_RE, clean, grade_key, norm, owners_text, parse_owners  # noqa: E402,F401
+from Fuc.scoring.scoring import is_org, NUM_RE, SHARE_RE, clean, grade_key, norm, owners_text, parse_owners  # noqa: E402,F401

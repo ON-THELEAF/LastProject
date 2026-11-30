@@ -55,6 +55,25 @@ def strip_seal(a):
     return a[:m.start()] if m and m[1].strip() not in ("주", "재", "유", "사") and len(a) > m.end() - m.start() + 1 else a
 
 
+# 발급기관 칸은 직함을 빼고 기관 이름만(2026-12-01 사용자 결정): ○○교육원장 → ○○교육원, ○○대학교총장 → ○○대학교
+ORG_LONG = re.compile(r"\s*(총장|이사장)$")                                # 먼저: '이사장'의 '사'를 기관 끝 글자로 보지 않게
+ORG_HEAD = re.compile(r"(?<=원|터|교|단|사|회|청|처|부|소|관)장$")      # 기관 이름 끝 글자 + 장(○○협회장 → ○○협회)
+ORG_TITLE = re.compile(r"\s*(회장|사장)$")
+
+
+def is_org(spec):
+    """기관명 칸인가(칸 이름에 '기관'이 들어감)."""
+    return "기관" in (spec or {}).get("label", "")
+
+
+def strip_org_title(s):
+    s = s.strip()
+    for pat in (ORG_LONG, ORG_HEAD, ORG_TITLE):
+        if pat.search(s):
+            return pat.sub("", s)
+    return s
+
+
 def person_key(s):
     """외국어 이름 비교용: 글자만(대소문자·공백·가운뎃점 무시)."""
     return "".join(ch for ch in (s or "").casefold() if ch.isalpha())
@@ -115,7 +134,8 @@ def clean(kind, ans, spec=None):
         return next((c["value"] for c in (spec or {}).get("choices", []) if any(w.casefold() in low for w in c["words"])), a)
     if kind == "person":
         a = re.sub(r"^(성명|이름|Name)\s*[:：]?\s*", "", a, flags=re.I)
-        return strip_seal(a).strip("\"“”'")
+        a = strip_seal(a).strip("\"“”'")
+        return strip_org_title(a) if is_org(spec) else a
     if kind == "flag":
         return "있음" if "있" in a else "없음" if "없" in a else a
     if kind == "number":
