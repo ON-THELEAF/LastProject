@@ -45,3 +45,5 @@ Fuc/results/
 # 웹 화면 빌드(npm install / npm run build로 다시 만듦)
 node_modules/
 dist/
+tests/bench/out/
+tests/bench/run.log
