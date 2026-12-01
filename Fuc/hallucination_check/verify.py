@@ -1,0 +1,57 @@
+"""자동 확정 판정 한 곳(FEAT-022). 조건은 두 가지뿐: ① 두 번째 판독이 첫 값과 같음 ② 값이 페이지 글자에 있음.
+- DOCX: 쪽 이미지가 없어 두 번째 판독을 못 하므로 ②만 본다.
+- B경로(칸 상자 없음·처음 보는 양식): 두 검사를 다 하되 상태는 늘 확인 필요."""
+import re
+import unicodedata
+
+from Fuc.hallucination_check.hallucination_check import format_ok, occurrences, squash
+from Fuc.scoring.scoring import clean, norm
+
+ZOOM_KINDS = ("name", "person", "number", "date")
+R_EMPTY = "값을 읽지 못함 — 확인하세요"
+R_FAILED = "두 번째 판독 실패 — 확인하세요"
+R_SECOND = "두 번째 판독 값이 다름 — 확인하세요"
+R_PAGE = "페이지 글자에서 값을 못 찾음 — 확인하세요"
+R_B = "처음 보는 칸(B경로) — 확인하세요"
+
+
+def zoom_second(spec):
+    """두 번째 판독을 그 자리를 잘라 확대한 이미지로 할 칸인지: 이름·번호·날짜 종류이거나 기관명 칸."""
+    return spec["kind"] in ZOOM_KINDS or bool(re.search(r"기관|발급", spec["label"]))
+
+
+def _same(kind, a, b, spec):
+    x, y = norm(kind, clean(kind, a, spec)), norm(kind, clean(kind, b, spec))
+    if x is None or y is None or x == "" or y == "":
+        return False
+    return x == y or (isinstance(x, str) and isinstance(y, str)
+                      and squash(unicodedata.normalize("NFKC", x)) == squash(unicodedata.normalize("NFKC", y)))
+
+
+def decide(spec, first, second, lines, *, path, is_docx, second_failed=False):
+    """칸 하나의 판정 -> {value, status('auto'|'review'), reason, checks{second, page}, candidates}."""
+    kind = spec["kind"]
+    value = clean(kind, first or "", spec)
+    empty = value.strip() in ("", "없음")
+    page = not empty and bool(occurrences(kind, value, lines or []))
+    if is_docx:
+        sec = None
+    else:
+        sec = False if second_failed or second is None or empty else _same(kind, first, second, spec)
+    if empty:
+        reason = R_EMPTY
+    elif second_failed or (not is_docx and second is None):
+        reason = R_FAILED
+    elif sec is False:
+        reason = R_SECOND
+    elif not page:
+        reason = R_PAGE
+    elif path == "B":
+        reason = R_B
+    else:
+        reason = ""
+    review = bool(reason)
+    second_v = clean(kind, second, spec) if second else ""
+    cands = list(dict.fromkeys(v for v in (value, second_v if format_ok(kind, second_v, spec) else "") if v)) if review else []
+    return {"value": value, "status": "review" if review else "auto", "reason": reason,
+            "checks": {"second": sec, "page": page}, "candidates": cands}

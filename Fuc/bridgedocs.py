@@ -1,10 +1,7 @@
 """BridgeDocs 읽기·검증 엔진.
 
-사용: python bridgedocs.py <명령> [옵션]
-  python bridgedocs.py run    # 문서 입력 → 분석 → 환각검증 → 판별 화면(브라우저)에서 확인·데이터 추출
-
-프로그램(윈도우 화면)은 SERVER/service.py를 거쳐 이 엔진을 부른다.
-명령마다 옵션은 `python bridgedocs.py <명령> --help` 로 본다.
+서버(SERVER/service.py)가 `import bridgedocs as bd`로 이 엔진을 부른다.
+명령줄 실행(`python bridgedocs.py run`, 결과보기.html)은 2026-12-02에 지웠다.
 """
 import sys
 from pathlib import Path
@@ -48,31 +45,14 @@ import Fuc.scoring.scoring  # noqa: E402,F401
 import Fuc.read_pipeline.read_pipeline  # noqa: E402,F401
 from DB.storage import ROOT, custom_forms, custom_path, custom_types, delete_custom_type, forms_dir, save_custom_type, save_result  # noqa: E402,F401
 from Fuc.docx_read.docx_read import DOCX_KEEP, DOCX_MAX_CHARS, WNS, _para_text, _run_text, _w, ask_text, docx_lines  # noqa: E402,F401
-from Fuc.hallucination_check.hallucination_check import score_ok, DATE_ANY, DATE_FORMS, EN_MON, KO_PARTICLE, NAME_PREFIX, NAME_SUFFIX, NAME_KINDS, OCR_DET, VOCAB, ZOOM_Q, _CHO, _JONG, _JUNG, _MON, alnum_key, any_dates, arbitrate, best_window, check_field, compute_checks, cross_pairs, dates_in, edit_distance, format_ok, governing, jamo, lang_field, occurrences, role_lines, second_read_issue, share_sum_ok, spaced, squash, standalone, zoom_box, zoom_issue, zoom_name, zoom_number, zoom_raw, zooms_name  # noqa: E402,F401
-from Fuc.make_doc.make_doc import KIND_HINT, KV_LINE, SLOT, SLOT_PART, TXT_SEPS, WIN_RESERVED, read_table, read_text_any, read_txt_table, read_xlsx, resolve_type, template_slots  # noqa: E402,F401
+from Fuc.hallucination_check.hallucination_check import DATE_ANY, DATE_FORMS, EN_MON, OCR_DET, ZOOM_Q, _MON, any_dates, dates_in, format_ok, occurrences, share_sum_ok, spaced, squash, zoom_raw  # noqa: E402,F401
+from Fuc.make_doc.make_doc import KIND_HINT, KV_LINE, SLOT, SLOT_PART, TXT_SEPS, WIN_RESERVED, read_table, read_text_any, read_txt_table, read_xlsx, template_slots  # noqa: E402,F401
 from Fuc.path_a_ocr.path_a_ocr import HERE, lines_xy, make_ocr, ocr_items  # noqa: E402,F401
 from Fuc.path_b_vlm.path_b_vlm import HERE, OCR_NOTE, ask, garbled, load, with_ocr  # noqa: E402,F401
 from Fuc.pdf_text.pdf_text import PUA, TH, _dedupe, _join, _mark_flat, _mark_struck, _mark_watermark, _union_area, chars_of, diagnose_page, extract_text_layer, is_bad, is_hangul, is_pua, text_items, usable  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import deskew_angle, preprocess, render  # noqa: E402,F401
-from Fuc.read_pipeline.read_pipeline import COMPUTED, Cancelled, form_of, read_fields, DOC_FIELDS, DOC_TYPE_LABEL, DOC_TYPE_WORDS, EXPORT_COLUMNS, FIELD_LABEL, JOINT_PRE, LANG_CODE, LANG_LABEL, NEW_TYPE_Q, ROUTE_LABEL, STATUS_LABEL, SUPPORTED, TYPE_PRE, _field_page, ask_doc_type, custom_fields, detect_doc_type, docx_body, group_documents, label_items, joint_answers, joint_question, load_pages, main_run, parse_joint, parse_json_obj, process_document, read_pages, resolve_ai_type, text_question, type_question  # noqa: E402,F401
+from Fuc.read_pipeline.read_pipeline import Cancelled, read_fields, EXPORT_COLUMNS, JOINT_PRE, NEW_TYPE_Q, ROUTE_LABEL, STATUS_LABEL, SUPPORTED, TYPE_PRE, ask_doc_type, custom_fields, docx_body, group_documents, label_items, joint_answers, joint_question, load_pages, parse_joint, parse_json_obj, process_document, read_pages, resolve_ai_type, text_question, type_question  # noqa: E402,F401
 from Fuc.scoring.scoring import is_org, strip_org_title, GRADE_DROP, NUM_RE, REFUSAL, SEAL_TAIL, SHARE_RE, _digits, clean, grade_key, norm, owners_text, parse_owners, person_key, strip_seal  # noqa: E402,F401
-from Fuc.view.view import VIEW_HTML, image_payload, page_images, render_view  # noqa: E402,F401
-
-
-# 명령 선택
-COMMANDS = {
-    "run": main_run,
-}
-
-
-def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
-        print(__doc__)
-        sys.exit(1)
-    cmd = sys.argv.pop(1)
-    sys.argv[0] = f"bridgedocs.py {cmd}"
-    COMMANDS[cmd]()
-
-
-if __name__ == "__main__":
-    main()
+from Fuc.view.view import image_payload, page_images  # noqa: E402,F401
+from Fuc.hallucination_check.verify import decide, zoom_second  # noqa: E402,F401
+from Fuc.path_a_ocr.box_read import SECOND_SCALE, box_pixels, read_box  # noqa: E402,F401

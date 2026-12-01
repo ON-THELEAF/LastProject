@@ -44,7 +44,7 @@ class DesktopService:
 
     def labels(self) -> dict:
         """화면에 보일 한국어 이름들(복사본: 바꿔도 엔진에는 영향 없음)."""
-        return {k: dict(v) for k, v in {"status": bd.STATUS_LABEL, "doc_type": bd.DOC_TYPE_LABEL, "field": bd.FIELD_LABEL,
+        return {k: dict(v) for k, v in {"status": bd.STATUS_LABEL,
                                          "route": bd.ROUTE_LABEL, "kind_hint": bd.KIND_HINT}.items()}
 
     def supported_suffixes(self) -> list[str]:
@@ -64,17 +64,15 @@ class DesktopService:
         import os
         return Path(os.environ.get("BD_OUT") or Path.home() / "Documents" / "BridgeDocs 결과")
 
-    def start_read(self, files: list[Path], out_dir: Path, deskew: bool = False, want: list[str] | None = None,
-                   group: bool = True) -> ReadJob:
+    def start_read(self, files: list[Path], out_dir: Path, deskew: bool = False, group: bool = True) -> ReadJob:
         """작업을 만들어 돌려준다. 스레드는 화면의 이벤트 루프로 돌아간 뒤에 시작하므로,
         돌려받은 직후에 신호(progress·doc_done·doc_failed·finished)를 연결하면 하나도 놓치지 않는다.
         읽는 중에 또 부르면 거절하지 않고 대기열 뒤에 붙인다(job.queue_position: 앞에 남은 작업 수).
         지원하지 않거나 없는 파일은 그 파일만 doc_failed(파일 이름, 사유)로 돌려보내고 나머지는 읽는다.
         취소: job.cancel() — 지금 읽는 문서도 바로 멈춘다(끝난 문서의 JSON은 남음).
-        want: 사용자가 고른 칸 이름들(비면 AI가 정함). group=False: 쪽 번호 묶음을 거절 → 이미지마다 따로 읽는다."""
+        group=False: 쪽 번호 묶음을 거절 → 이미지마다 따로 읽는다."""
         ok, rejected = self._check_read(files)
         job = self._make_job(ok, Path(out_dir), deskew)
-        job.want = [w.strip() for w in (want or []) if w.strip()]
         if not group:
             job.groups = [[f] for f in ok]
         job.rejected = [(Path(f).name, r) for f, r in rejected]

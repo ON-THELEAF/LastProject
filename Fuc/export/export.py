@@ -65,7 +65,7 @@ def export_rows(docs: list[dict]) -> list[list]:
     rows = [list(bd.EXPORT_COLUMNS)]
     for d in docs:
         for f in d["fields"]:
-            rows.append([", ".join(d.get("source") or []), d.get("doc_name") or bd.DOC_TYPE_LABEL.get(d["doc_type"], d["doc_type"]), f["label"], f["value"],
+            rows.append([", ".join(d.get("source") or []), d.get("doc_name") or "", f["label"], f["value"],
                          bd.STATUS_LABEL.get(f["status"], f["status"]), f.get("read_value", f["value"]), f.get("reason"), f.get("page")])
     return rows
 

@@ -1,4 +1,4 @@
-"""읽기·내보내기·문서 관리 화면이 함께 쓰는 도우미: 문서 종류 표기 읽기, 표 파일(CSV·TXT·엑셀) 읽기, 워드 양식 빈칸 찾기.
+"""읽기·내보내기·문서 관리 화면이 함께 쓰는 도우미: 표 파일(CSV·TXT·엑셀) 읽기, 워드 양식 빈칸 찾기.
 문서 만들기(데이터 → 워드 양식 채우기)는 2026-11-25에 지웠다(엔진·서버만, 화면 Front/는 팀원 담당)."""
 import io
 import re
@@ -12,14 +12,6 @@ KIND_HINT = {"date": "날짜(예: 2025-06-13)", "amount": "금액(숫자, 예: 1
 
 
 WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
-
-
-def resolve_type(s):
-    """'매매계약서'·'sale' 같은 문서 종류 표기 → 엔진의 문서 종류 키. 모르면 None."""
-    s = (s or "").strip()
-    if s in DOC_FIELDS:
-        return s
-    return next((k for k, lab in DOC_TYPE_LABEL.items() if s and (s == lab or s in lab.split("·"))), None)
 
 
 def read_xlsx(path):
@@ -108,4 +100,3 @@ def template_slots(template):
 
 
 # 함수 안에서만 쓰는 다른 기능의 이름: 맨 아래에서 불러온다(서로 부르는 기능끼리 순환해도 됨)
-from Fuc.read_pipeline.read_pipeline import DOC_FIELDS, DOC_TYPE_LABEL  # noqa: E402,F401

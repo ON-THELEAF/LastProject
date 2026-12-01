@@ -34,18 +34,22 @@ def custom_forms():
     return {k: custom_form(k, v) for k, v in _custom_raw().items()}
 
 
-def save_custom_type(name, labels, kinds=None):
+def save_custom_type(name, labels, kinds=None, boxes=None):
     """새 문서 종류와 사용자가 확정한 칸 이름들을 저장한다(다음에 같은 종류가 오면 이 칸들을 읽음).
-    kinds: 칸 이름 → 칸 종류(date·amount·name 등). 없는 칸은 이름으로 짐작해 함께 저장한다."""
+    kinds: 칸 이름 → 칸 종류(date·amount·name 등). 없는 칸은 이름으로 짐작해 함께 저장한다.
+    boxes: 칸 이름 → 칸 상자(valid_box 모양). 틀린 상자는 저장하지 않는다(그 칸은 B경로)."""
     name = (name or "").strip()
     labels = list(dict.fromkeys(str(x).strip() for x in labels if str(x).strip()))
     if not name or not labels:
         raise ValueError("문서 종류 이름과 칸을 하나 이상 정하세요")
-    if resolve_type(name):
+    current = _custom_raw(strict=True)
+    if name in current:
         raise ValueError(f"'{name}'은 이미 있는 문서 종류예요")
     kinds = kinds or {}
-    fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab))} for lab in labels]
-    data = {**_custom_raw(strict=True), name: fields}
+    boxes = {k: b for k, b in ((k, valid_box(v)) for k, v in (boxes or {}).items()) if b}
+    fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab)), **({"box": boxes[lab]} if lab in boxes else {})}
+              for lab in labels]
+    data = {**current, name: fields}
     p = custom_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
@@ -87,5 +91,4 @@ def save_result(doc):
 
 
 # 함수 안에서만 쓰는 다른 기능의 이름: 맨 아래에서 불러온다(서로 부르는 기능끼리 순환해도 됨)
-from DB.forms import KINDS, custom_form, field_kind, guess_kind  # noqa: E402,F401
-from Fuc.make_doc.make_doc import resolve_type  # noqa: E402,F401
+from DB.forms import KINDS, custom_form, field_kind, guess_kind, valid_box  # noqa: E402,F401

@@ -27,8 +27,8 @@ def test_title_rule_only_for_issuer_fields():
 
 def test_issuer_without_title_still_matches_page_text():
     lines = [{"text": "한빛직업능력개발원장", "x0": 0, "x1": 300, "y0": 0, "y1": 20, "cy": 10, "parts": []}]
-    c = bd.check_field("person", "cert_issuer", "한빛직업능력개발원", lines, ISSUER)
-    assert c["exists"] and c["state"] == "pass", c["reason"]
+    r = bd.decide(ISSUER, "한빛직업능력개발원", "한빛직업능력개발원", lines, path="A", is_docx=False)   # 2-A: check_field 대신 판정 한 곳
+    assert r["checks"]["page"] and r["status"] == "auto", r["reason"]
 
 
 # ── 버그: B경로 DOCX에서 줄 번호("1"~"7")를 칸으로 고름 ──
@@ -37,6 +37,7 @@ def test_new_type_items_drop_line_numbers():
     assert bd.label_items(got) == {"신청자": "정다은", "출장지": "부산"}
 
 
-# ── 읽는 방식: 쪽마다 두 번 묻기(2026-12-01 실측으로 결정) ──
+# ── 읽는 방식: B경로는 쪽마다 두 번 묻기(2026-12-01 실측으로 결정). 칸마다 묻는 방식(mode)은 없앴다(2-A) ──
 def test_documents_are_read_twice_per_page_by_default():
-    assert inspect.signature(bd.process_document).parameters["mode"].default == "joint"
+    assert "mode" not in inspect.signature(bd.process_document).parameters
+    assert "joint_answers" in inspect.getsource(bd.read_fields)

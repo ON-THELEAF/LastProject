@@ -15,7 +15,7 @@ import pymupdf  # noqa: E402
 #   route_pdf(path)               : 문서 판정(text/mixed/ocr)과 쪽별 진단·items, 등기부면 필드까지 — 파이프라인이 부르는 입구
 #   extract_text_layer(path, dpi) : 쪽별 {items, diag, usable, reasons}
 #   diagnose_page / usable / warnings : 쪽 진단 지표, 사용 가능 판정, 경고(말소선·외곽선 글자·PUA 등)
-#   text_items(page, dpi)         : 좌표 기반으로 줄을 다시 묶은 items — path_a.lines_xy 에 그대로 넣을 수 있다(path_b.check_field 도 동작)
+#   text_items(page, dpi)         : 좌표 기반으로 줄을 다시 묶은 items — path_a.lines_xy 에 그대로 넣을 수 있다
 #   render_crosscheck(...)        : 글자 레이어 값을 쪽 렌더링→OCR 로 다시 읽어 맞는지 확인(글자 매핑이 그럴듯하게 틀린 PDF 는 이것만 잡는다)
 # 실행: python bridgedocs.py layer <pdf>
 # 임계값 TH 는 샘플 3개와 합성 사례로 정했다 — 실제 발급본·스캔본으로 다시 맞춰야 한다.

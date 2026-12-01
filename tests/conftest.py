@@ -10,7 +10,10 @@ sys.path[:0] = [str(ROOT), str(ROOT / "Fuc"), str(ROOT / "SERVER")]
 
 import offline  # noqa: E402
 
-offline.ensure_offline()      # torch·paddle보다 먼저: 모델을 models\ 에서만 찾게
+# torch·paddle보다 먼저: 모델을 models\ 에서만 찾게. 작업 트리(.claude/worktrees/…)에는 models\가 없으니 위 폴더의 것을 쓴다
+_BASE = next(p for p in [ROOT, *ROOT.parents] if (p / "models").is_dir())
+assert not offline.missing_models(_BASE / "models"), "models\\ 에 모델이 없음 — 테스트가 인터넷에서 받지 않도록 멈춤"
+offline.setup_offline(_BASE)
 
 import bridgedocs as bd  # noqa: E402,F401
 
