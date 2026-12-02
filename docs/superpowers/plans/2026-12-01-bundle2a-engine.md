@@ -207,4 +207,4 @@ def test_zoom_second_targets(spec, want):
 
 2-B에 꼭 넣을 것(2026-12-02 사용자 결정, 220장 측정 뒤):
 - **판별된 양식 보여 주기·바꾸기:** 확인 화면 위에 "판별된 양식"(결과의 `doc_name`, `form_match.status`=matched/unknown, `form_match.scores` 상위 3개)을 보여 준다. 직원이 다른 등록 양식을 고르면 그 양식으로 다시 읽는다(서버: 양식 이름을 받아 `process_document`가 판별을 건너뛰고 그 양식으로 읽는 길이 필요 — 엔진에 `form=` 인자 추가). 양식 모름(unknown)이면 "등록 양식과 맞지 않아 B경로로 읽음, 모든 칸 확인 필요"를 표시.
-- **양식 등록 화면이 함께 저장할 것:** 빈 서식(또는 견본)의 인쇄 글자 전체 → `words`(양식 판별용), 칸 상자마다 상자 안 인쇄 글자 → `printed`(값에서 뺌). 저장 함수는 `save_custom_type(..., words=, printed=)`로 이미 받는다.
+- **양식 등록 화면이 함께 저장할 것:** 빈 서식(또는 견본)의 인쇄 글자 전체 → `words`(양식 판별용), 칸 상자마다 상자 안 인쇄 글자 → `printed`(값에서 뺌). 빈 서식 이미지를 PaddleOCR로 읽은 글자마다 가운데 위치(쪽 비율) → `anchors`(스캔 페이지를 서식 자리에 맞출 때 씀, 2026-12-02). 저장 함수는 `save_custom_type(..., words=, printed=, anchors=)`로 이미 받는다.
