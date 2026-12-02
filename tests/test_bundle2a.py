@@ -132,6 +132,7 @@ def test_issuer_title_dropped_still_auto(cert_lines):
 @pytest.mark.parametrize("spec, want", [
     ({"label": "성명", "kind": "name"}, True), ({"label": "수료일", "kind": "date"}, True),
     ({"label": "증명서 번호", "kind": "number"}, True), ({"label": "발급기관", "kind": "text"}, True),
+    ({"label": "주소", "kind": "text"}, True), ({"label": "소재지", "kind": "text"}, True),
     ({"label": "과정명", "kind": "text"}, False)])
 def test_zoom_second_targets(spec, want):
     assert zoom_second(spec) is want
@@ -147,25 +148,27 @@ BOX = {"page": 1, "x0": .1, "y0": .1, "x1": .4, "y1": .14}
 
 class Calls:
     """가짜 모델: 불린 함수와 인자를 적어 둔다."""
-    def __init__(self, monkeypatch, box_values, joint=None, box_error=None):
+    def __init__(self, monkeypatch, box_values, joint=None, box_error=None, zoom=None, info=None):
         self.log = []
 
-        def read_box(ocr, img, box, scale=1):
+        def read_box_info(ocr, img, box, scale=1):
             self.log.append(("read_box", box["x0"], scale))
             if box_error and box_error(box, scale):
                 raise RuntimeError("GPU 메모리 부족")
-            return box_values[box["x0"]]
+            return {"text": box_values[box["x0"]], "score": 0.99, "edge": False, **(info or {}).get((box["x0"], scale), {})}
 
         def qwen(name):
             def f(*a, **k):
                 self.log.append((name,))
                 if name == "joint_answers":
                     return joint or {}
+                if name == "zoom_raw":
+                    return (zoom or {}).get(round(a[3]["x0"] / a[2].width, 2), "")
                 if name == "ask":
                     return ["수료증"]
                 return "수료증"
             return f
-        monkeypatch.setattr(rp, "read_box", read_box)
+        monkeypatch.setattr(rp, "read_box_info", read_box_info)
         for n in ("ask", "ask_text", "zoom_raw", "joint_answers"):
             monkeypatch.setattr(rp, n, qwen(n))
 
@@ -190,21 +193,57 @@ def by_label(r):
 
 def test_fields_record_path(tmp_path, monkeypatch, cert_lines):
     register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": BOX}, {"label": "과정명", "kind": "text"}])
-    Calls(monkeypatch, {.1: "김하늘"}, joint={"과정명": {"ans": "데이터 분석 실무 과정", "ans2": "데이터 분석 실무 과정"}})
+    Calls(monkeypatch, {.1: "김하늘"}, joint={"과정명": {"ans": "데이터 분석 실무 과정", "ans2": "데이터 분석 실무 과정"}}, zoom={.1: "김하늘"})
     f = by_label(run(tmp_path, cert_lines))
     assert f["성명"]["path"] == "A" and f["성명"]["status"] == "auto" and f["성명"]["value"] == "김하늘"
     assert f["과정명"]["path"] == "B" and f["과정명"]["status"] == "review"
     assert f["과정명"]["checks"] == {"second": True, "page": True}
 
 
-def test_a_path_never_calls_qwen(tmp_path, monkeypatch, cert_lines):
+def test_a_path_second_read_qwen_only_for_zoom_fields(tmp_path, monkeypatch, cert_lines):
+    """2026-12-02: 이름·번호·날짜·기관·주소 칸의 두 번째 판독은 같은 상자를 확대해 Qwen에(OCR 힌트 없이), 나머지는 확대 PaddleOCR."""
     box2 = {**BOX, "x0": .2}
     register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": BOX}, {"label": "과정명", "kind": "text", "box": box2}])
-    calls = Calls(monkeypatch, {.1: "김하늘", .2: "데이터 분석 실무 과정"})
+    calls = Calls(monkeypatch, {.1: "김하늘", .2: "데이터 분석 실무 과정"}, zoom={.1: "김하늘"})
     r = run(tmp_path, cert_lines)
-    assert calls.qwen_calls() == []
-    assert ("read_box", .1, 1) in calls.log and ("read_box", .1, 2.5) in calls.log
+    assert calls.qwen_calls() == [("zoom_raw",)]
+    assert ("read_box", .1, 2.5) not in calls.log and ("read_box", .2, 2.5) in calls.log
     assert r["summary"] == {"auto": 2, "review": 0} and r["doc_name"] == "수료증"
+
+
+def test_zoom_field_qwen_disagrees_is_review(tmp_path, monkeypatch, cert_lines):
+    register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": BOX}])
+    Calls(monkeypatch, {.1: "김하늘"}, zoom={.1: "김하눌"})
+    f = by_label(run(tmp_path, cert_lines))
+    assert f["성명"]["status"] == "review" and f["성명"]["checks"]["second"] is False
+
+
+def test_text_on_box_edge_is_review(tmp_path, monkeypatch, cert_lines):
+    register(monkeypatch, tmp_path, [{"label": "과정명", "kind": "text", "box": BOX}])
+    Calls(monkeypatch, {.1: "데이터 분석 실무 과정"}, info={(.1, 1): {"edge": True}})
+    f = by_label(run(tmp_path, cert_lines))
+    assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "글자가 칸 상자 가장자리에 걸림 — 확인하세요"
+
+
+def test_low_ocr_confidence_is_review_for_plain_fields(tmp_path, monkeypatch, cert_lines):
+    register(monkeypatch, tmp_path, [{"label": "과정명", "kind": "text", "box": BOX}])
+    Calls(monkeypatch, {.1: "데이터 분석 실무 과정"}, info={(.1, 2.5): {"score": 0.6}})
+    f = by_label(run(tmp_path, cert_lines))
+    assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "OCR 확신도가 낮음 — 확인하세요"
+
+
+def test_printed_text_in_box_is_removed(tmp_path, monkeypatch, cert_lines):
+    register(monkeypatch, tmp_path, [{"label": "과정명", "kind": "text", "box": BOX, "printed": ["(서명 또는 인)"]}])
+    Calls(monkeypatch, {.1: "데이터 분석 실무 과정 (서명 또는 인)"})
+    f = by_label(run(tmp_path, cert_lines))
+    assert f["과정명"]["value"] == "데이터 분석 실무 과정" and f["과정명"]["status"] == "auto"
+
+
+def test_only_printed_text_is_review(tmp_path, monkeypatch, cert_lines):
+    register(monkeypatch, tmp_path, [{"label": "과정명", "kind": "text", "box": BOX, "printed": ["(서명 또는 인)"]}])
+    Calls(monkeypatch, {.1: "(서명 또는"})
+    f = by_label(run(tmp_path, cert_lines))
+    assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "서식 인쇄 글자만 읽힘 — 확인하세요"
 
 
 def test_box_page_beyond_document_falls_back_to_b(tmp_path, monkeypatch, cert_lines):
@@ -218,10 +257,10 @@ def test_box_page_beyond_document_falls_back_to_b(tmp_path, monkeypatch, cert_li
 def test_second_read_exception_marks_only_that_field(tmp_path, monkeypatch, cert_lines):
     box2 = {**BOX, "x0": .2}
     register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": BOX}, {"label": "과정명", "kind": "text", "box": box2}])
-    Calls(monkeypatch, {.1: "김하늘", .2: "데이터 분석 실무 과정"}, box_error=lambda b, s: b["x0"] == .1 and s != 1)
+    Calls(monkeypatch, {.1: "김하늘", .2: "데이터 분석 실무 과정"}, box_error=lambda b, s: b["x0"] == .2 and s != 1, zoom={.1: "김하늘"})
     f = by_label(run(tmp_path, cert_lines))
-    assert f["성명"]["status"] == "review" and f["성명"]["reason"] == "두 번째 판독 실패 — 확인하세요"
-    assert f["과정명"]["status"] == "auto"
+    assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "두 번째 판독 실패 — 확인하세요"
+    assert f["성명"]["status"] == "auto"
 
 
 def test_empty_box_is_review(tmp_path, monkeypatch, cert_lines):
@@ -256,3 +295,59 @@ def test_no_registered_forms_reads_as_new_type(tmp_path, monkeypatch, cert_lines
     r = run(tmp_path, cert_lines)
     assert "error" not in r and r["new_type"] and r["doc_name"] == "수료증"
     assert [f["path"] for f in r["fields"]] == ["B", "B"] and r["summary"]["auto"] == 0
+
+
+# ── 2026-12-02 220장 측정 뒤: 양식 판별은 서식 고유 글자로, 확실하지 않으면 '양식 모름'(B경로) ──
+from Fuc.path_a_ocr.box_read import strip_printed  # noqa: E402
+
+
+def _lines(*texts):
+    return [[{"text": t} for t in texts]]
+
+
+def _fm(words, labels=("성명", "주소")):
+    return {"words": list(words), "fields": {k: {} for k in labels}}
+
+
+def test_form_match_ignores_words_shared_by_all_forms():
+    forms = {"병역증서": _fm(["병역증서 발급 신청서", "성명 주소"]), "등초본": _fm(["주민등록표 열람 교부 신청서", "성명 주소"])}
+    name, ranked = rp.match_form(_lines("주민등록표 열람 또는 등ㆍ초본 교부 신청서", "성명 주소"), forms)
+    assert name == "등초본" and ranked[0][0] == "등초본"
+
+
+def test_form_match_unknown_when_top_two_close_or_low():
+    forms = {"가": _fm(["가나다 신청서 라마바"]), "나": _fm(["가나다 신청서 사아자"])}
+    assert rp.match_form(_lines("가나다 신청서 라마바 사아자"), forms)[0] is None      # 1·2등 차이 없음
+    assert rp.match_form(_lines("전혀 다른 문서"), forms)[0] is None                    # 1등 점수 낮음
+
+
+def test_unknown_form_reads_b_path_without_auto(tmp_path, monkeypatch, cert_lines):
+    p = tmp_path / "forms.json"
+    p.write_text(json.dumps({"매매계약서": {"fields": [{"label": "성명", "kind": "name", "box": BOX}], "words": ["부동산 매매계약서 매도인"]}},
+                            ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("BD_CUSTOM", str(p))
+    calls = Calls(monkeypatch, {.1: "김하늘"})
+    monkeypatch.setattr(rp, "ask", lambda *a, **k: ['{"성명": "김하늘"}'] if "JSON" in a[3] else [""])
+    r = run(tmp_path, cert_lines)
+    assert r["form_match"]["status"] == "unknown" and r["new_type"] and r["doc_name"] == "이름 없는 문서"
+    assert r["summary"]["auto"] == 0 and all(f["path"] == "B" for f in r["fields"])
+    assert ("read_box", .1, 1) not in calls.log
+
+
+@pytest.mark.parametrize("raw, printed, want", [
+    ("김하늘 (서명 또는 인)", ["(서명 또는 인)"], "김하늘"),
+    ("(서명또는 김하늘", ["(서명 또는 인)"], "김하늘"),            # OCR이 띄어쓰기·일부만 읽어도
+    ("900101-1234567", ["-"], "900101-1234567"),                    # 기호 한 글자는 값의 일부일 수 있어 둔다
+    ("(시·도)", ["(시·도)"], ""),
+])
+def test_strip_printed(raw, printed, want):
+    assert strip_printed(raw, printed) == want
+
+
+def test_storage_keeps_words_and_printed(tmp_path, monkeypatch):
+    monkeypatch.setenv("BD_CUSTOM", str(tmp_path / "forms.json"))
+    from DB.storage import custom_forms, custom_types, save_custom_type
+    save_custom_type("위임장", ["성명"], boxes={"성명": BOX}, words=["인감증명서 발급 위임장"], printed={"성명": ["(서명 또는 날인)"]})
+    fm = custom_forms()["위임장"]
+    assert fm["words"] == ["인감증명서 발급 위임장"] and fm["fields"]["성명"]["printed"] == ["(서명 또는 날인)"]
+    assert custom_types() == {"위임장": ["성명"]}

@@ -13,11 +13,21 @@ R_FAILED = "두 번째 판독 실패 — 확인하세요"
 R_SECOND = "두 번째 판독 값이 다름 — 확인하세요"
 R_PAGE = "페이지 글자에서 값을 못 찾음 — 확인하세요"
 R_B = "처음 보는 칸(B경로) — 확인하세요"
+R_EDGE = "글자가 칸 상자 가장자리에 걸림 — 확인하세요"
+R_CONF = "OCR 확신도가 낮음 — 확인하세요"
+R_PRINTED = "서식 인쇄 글자만 읽힘 — 확인하세요"
 
 
 def zoom_second(spec):
-    """두 번째 판독을 그 자리를 잘라 확대한 이미지로 할 칸인지: 이름·번호·날짜 종류이거나 기관명 칸."""
-    return spec["kind"] in ZOOM_KINDS or bool(re.search(r"기관|발급", spec["label"]))
+    """두 번째 판독을 그 자리를 잘라 확대한 이미지로 Qwen에 물을 칸인지: 이름·번호·날짜 종류이거나 기관명·주소 칸."""
+    return spec["kind"] in ZOOM_KINDS or bool(re.search(r"기관|발급|주소|소재지|거소", spec["label"]))
+
+
+def flag_review(r, reason):
+    """자동 확정 판정이라도 OCR 쪽 경고(가장자리·확신도)가 있으면 확인 필요로."""
+    if r["status"] != "auto" or not reason:
+        return r
+    return {**r, "status": "review", "reason": reason, "candidates": [r["value"]] if r["value"] else []}
 
 
 def _same(kind, a, b, spec):

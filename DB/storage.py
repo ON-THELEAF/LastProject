@@ -12,7 +12,8 @@ def custom_path():
 
 
 def _custom_raw(strict=False):
-    """파일 그대로 {종류 이름: [{"label", "kind"}] 또는 옛 형식 [칸 이름]}.
+    """파일 그대로 {종류 이름: {"fields": [{"label", "kind", "box"?, "printed"?}], "words": [서식 인쇄 글자]}
+    또는 옛 형식 [{"label", "kind"}]·[칸 이름]}.
     strict=True면 파일이 깨졌을 때 {} 대신 ValueError(저장하다 기존 종류를 지우지 않게)."""
     p = custom_path()
     try:
@@ -21,23 +22,31 @@ def _custom_raw(strict=False):
         if strict:
             raise ValueError(f"{p.name} 파일이 깨져 있어 저장하지 않았어요 — 파일을 고치거나 옮긴 뒤 다시 하세요 ({err})") from err
         return {}
-    return {k: list(v) for k, v in data.items() if isinstance(v, list)} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, list) or (isinstance(v, dict) and isinstance(v.get("fields"), list))}
+
+
+def _entry(v):
+    """저장된 양식 하나 → (칸 목록, 서식 인쇄 글자). 옛 형식(칸 목록만)은 글자 없음."""
+    return (list(v), []) if isinstance(v, list) else (list(v["fields"]), list(v.get("words") or []))
 
 
 def custom_types():
     """사용자 양식 {종류 이름: [칸 이름]} (화면이 쓰는 모양)."""
-    return {k: [f["label"] if isinstance(f, dict) else str(f) for f in v] for k, v in _custom_raw().items()}
+    return {k: [f["label"] if isinstance(f, dict) else str(f) for f in _entry(v)[0]] for k, v in _custom_raw().items()}
 
 
 def custom_forms():
     """사용자 양식 {종류 이름: 양식}. 칸마다 종류(kind)가 있어 기본 양식과 같은 검사를 받는다."""
-    return {k: custom_form(k, v) for k, v in _custom_raw().items()}
+    return {k: custom_form(k, *_entry(v)) for k, v in _custom_raw().items()}
 
 
-def save_custom_type(name, labels, kinds=None, boxes=None):
+def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=None):
     """새 문서 종류와 사용자가 확정한 칸 이름들을 저장한다(다음에 같은 종류가 오면 이 칸들을 읽음).
     kinds: 칸 이름 → 칸 종류(date·amount·name 등). 없는 칸은 이름으로 짐작해 함께 저장한다.
-    boxes: 칸 이름 → 칸 상자(valid_box 모양). 틀린 상자는 저장하지 않는다(그 칸은 B경로)."""
+    boxes: 칸 이름 → 칸 상자(valid_box 모양). 틀린 상자는 저장하지 않는다(그 칸은 B경로).
+    words: 빈 서식에 인쇄된 글자(양식 판별용). printed: 칸 이름 → 상자 안 인쇄 글자 목록(값에서 뺀다)."""
     name = (name or "").strip()
     labels = list(dict.fromkeys(str(x).strip() for x in labels if str(x).strip()))
     if not name or not labels:
@@ -47,9 +56,11 @@ def save_custom_type(name, labels, kinds=None, boxes=None):
         raise ValueError(f"'{name}'은 이미 있는 문서 종류예요")
     kinds = kinds or {}
     boxes = {k: b for k, b in ((k, valid_box(v)) for k, v in (boxes or {}).items()) if b}
-    fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab)), **({"box": boxes[lab]} if lab in boxes else {})}
-              for lab in labels]
-    data = {**current, name: fields}
+    printed = printed or {}
+    fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab)), **({"box": boxes[lab]} if lab in boxes else {}),
+               **({"printed": list(printed[lab])} if printed.get(lab) else {})} for lab in labels]
+    words = [str(w) for w in words or [] if str(w).strip()]
+    data = {**current, name: {"fields": fields, "words": words} if words else fields}
     p = custom_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")

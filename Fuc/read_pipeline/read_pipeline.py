@@ -125,19 +125,39 @@ def joint_answers(model, proc, fm, keys_by_page, pages, lines_list, is_docx, che
     return out
 
 
-# ───────── 문서 종류: 등록 양식이면 Qwen 없이 칸 이름으로 판별, 못 하면 AI에게 묻는다 ─────────
+# ───────── 문서 종류: 등록 양식의 고유 인쇄 글자로 판별(Qwen 없이). 확실하지 않으면 '양식 모름' → B경로 ─────────
 TYPE_PRE = "이 문서가 어떤 문서인지 판단하세요."
 NEW_TYPE_Q = ("이 문서에서 꼭 필요한 항목(사람 이름·날짜·금액·주소·번호 등)을 골라, 항목 이름을 키로 문서에 적힌 값을 그대로 "
               "JSON 객체 하나로만 답하세요(설명·문장 없이). 항목은 15개 이하로 고르세요.")
-FORM_MATCH = 0.5      # 양식의 칸 이름이 이만큼 이상 쪽 글자에 있으면 그 양식
+FORM_MIN = 0.5       # 1등 양식의 고유 글자가 이만큼 이상 쪽에 있어야 그 양식
+FORM_GAP = 0.2       # 1등과 2등의 점수 차이가 이보다 작으면 '양식 모름'(2026-12-02 사용자 결정)
+
+
+def _form_tokens(fm):
+    """양식의 글자 낱말(2자 이상). 서식 인쇄 글자(words)가 없으면(옛 등록) 칸 이름으로."""
+    src = fm.get("words") or list(fm["fields"])
+    return {w for t in src for w in map(squash, str(t).split()) if len(w) >= 2}
+
+
+def form_scores(lines_list, forms):
+    """양식마다 '다른 등록 양식에는 없는 낱말'이 쪽 글자에 있는 비율 → [(이름, 점수)] 높은 순.
+    성명·주소처럼 여러 서식에 다 있는 글자는 판별에 쓰지 않는다(2026-12-02 220장 측정: 칸 이름 판별은 157장을 틀림)."""
+    text = squash(" ".join(L["text"] for lines in lines_list for L in lines))
+    toks = {n: _form_tokens(fm) for n, fm in forms.items()}
+    out = []
+    for n, t in toks.items():
+        own = t - set().union(*(v for k, v in toks.items() if k != n))
+        own = own or t
+        out.append((n, sum(w in text for w in own) / len(own) if own else 0.0))
+    return sorted(out, key=lambda x: -x[1])
 
 
 def match_form(lines_list, forms):
-    """Qwen 없이 등록 양식 판별: 칸 이름이 쪽 글자에 절반 이상 있는 양식 중 가장 많이 맞는 것. 없으면 None."""
-    text = squash(" ".join(L["text"] for lines in lines_list for L in lines))
-    score = {n: sum(squash(lab) in text for lab in fm["fields"]) / len(fm["fields"]) for n, fm in forms.items() if fm["fields"]}
-    best = max(score, key=score.get, default=None)
-    return best if best and score[best] >= FORM_MATCH else None
+    """→ (양식 이름 또는 None, 점수 목록). 1등이 FORM_MIN 미만이거나 2등과 FORM_GAP 미만 차이면 None(양식 모름)."""
+    ranked = form_scores(lines_list, forms)
+    if not ranked or ranked[0][1] < FORM_MIN or (len(ranked) > 1 and ranked[0][1] - ranked[1][1] < FORM_GAP):
+        return None, ranked
+    return ranked[0][0], ranked
 
 
 def type_question(names):
@@ -214,13 +234,13 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None):
     base = {"source": [Path(p).name for p in paths], "files": [str(Path(p).resolve()) for p in paths], "deskew": deskew,
             "route": routes, "pages": len(lines_list), "doc_type": "custom"}
     forms = custom_forms()
-    name, new_name = match_form(lines_list, forms), None
-    if name is None:
-        name, new_name = resolve_ai_type(ask_doc_type(model, proc, pages, lines_list, is_docx, list(forms)), list(forms))
+    name, ranked = match_form(lines_list, forms)
+    new_name = None
+    if name is None:        # 양식 모름: 등록 양식으로 읽지 않는다(B경로 = 자동 확정 없음). AI에게는 문서 이름만 묻는다
+        _, new_name = resolve_ai_type(ask_doc_type(model, proc, pages, lines_list, is_docx, []), [])
+        new_name = new_name or UNNAMED
         check()
-    if name is None and new_name is None:
-        return {**base, "doc_type": None, "fields": [], "summary": {"auto": 0, "review": 0},
-                "error": "문서 종류를 알 수 없음(등록 양식과 맞지 않고 AI도 판단하지 못함)"}
+    base["form_match"] = {"status": "matched" if name else "unknown", "scores": [[n, round(v, 2)] for n, v in ranked[:3]]}
     if name:
         out = read_fields(forms[name], model, proc, ocr, pages, lines_list, is_docx, check)
     else:
@@ -229,6 +249,9 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None):
     n_rev = sum(o["status"] == "review" for o in out)
     return {**base, "doc_name": name or new_name, "new_type": not name, "fields": out,
             "summary": {"auto": len(out) - n_rev, "review": n_rev}}
+
+
+UNNAMED = "이름 없는 문서"
 
 
 def b_second(model, proc, img, lines, spec, first, ans2):
@@ -261,7 +284,7 @@ def _b_decide(sp, first, ans2, page, model, proc, pages, lines_list, is_docx, no
 
 
 def read_fields(fm, model, proc, ocr, pages, lines_list, is_docx, check):
-    """등록 양식 읽기. 칸 상자가 있는 칸 = A경로(상자 자리를 PaddleOCR로, 두 번째 판독은 같은 상자를 확대해 PaddleOCR로),
+    """등록 양식 읽기. 칸 상자가 있는 칸 = A경로(read_a_field),
     없는 칸 = B경로(Qwen이 OCR 줄을 근거로). DOCX는 쪽 이미지가 없어 모든 칸을 글자로 묻는다(상자 있는 칸은 A로 표시)."""
     specs = fm["fields"]
     note = {k: "칸 상자 쪽이 문서에 없음 — " for k, sp in specs.items()
@@ -274,13 +297,7 @@ def read_fields(fm, model, proc, ocr, pages, lines_list, is_docx, check):
         check()
         if key not in asked:
             pi = sp["box"]["page"] - 1
-            first, second, failed = "", None, False
-            try:        # OCR 오류는 그 칸만 사용자 확인(문서 전체를 멈추지 않음)
-                first = read_box(ocr, pages[pi], sp["box"])
-                second = read_box(ocr, pages[pi], sp["box"], scale=SECOND_SCALE)
-            except Exception:
-                failed = True
-            r = decide(sp, first, second, lines_list[pi], path="A", is_docx=False, second_failed=failed)
+            r = read_a_field(sp, model, proc, ocr, pages[pi], lines_list[pi], check)
             out.append(_row(key, sp, r, pi, list(box_pixels(sp["box"], pages[pi].size)), "A", lines_list[pi], False))
         elif path[key] == "A":      # DOCX의 상자 있는 칸: 문서 글자 대조만으로 판정(FEAT-022 예외)
             r = decide(sp, got.get(key, {}).get("ans", ""), None, lines_list[0], path="A", is_docx=True)
@@ -290,6 +307,39 @@ def read_fields(fm, model, proc, ocr, pages, lines_list, is_docx, check):
             r = _b_decide(sp, g.get("ans", ""), g.get("ans2"), 0, model, proc, pages, lines_list, is_docx, note.get(key, ""))
             out.append(_row(key, sp, r, 0, None, "B", lines_list[0], is_docx))
     return out
+
+
+def read_a_field(sp, model, proc, ocr, img, lines, check):
+    """A경로 칸 하나(2026-12-02 사용자 결정).
+    첫 값 = 상자 자리를 PaddleOCR로. 상자 안 인쇄 글자는 뺀다(빼고 비면 확인 필요).
+    두 번째 판독 = 이름·번호·날짜·기관·주소 칸은 같은 상자를 확대해 Qwen에 OCR 힌트 없이, 나머지는 확대해 PaddleOCR로
+    (이때 OCR 확신도가 낮으면 확인 필요). 글자가 상자 가장자리에 걸리면 어느 칸이든 확인 필요(잘린 값)."""
+    printed = sp.get("printed", [])
+    first, second, failed, warn = "", None, False, ""
+    try:        # OCR·모델 오류는 그 칸만 사용자 확인(문서 전체를 멈추지 않음)
+        a = read_box_info(ocr, img, sp["box"])
+        first = strip_printed(a["text"], printed)
+        if a["text"] and not first:
+            warn = R_PRINTED
+        elif a["edge"]:
+            warn = R_EDGE
+        if zoom_second(sp):
+            check()
+            x0, y0, x1, y1 = box_pixels(sp["box"], img.size)
+            second = strip_printed(zoom_raw(model, proc, img, {"x0": x0, "y0": y0, "x1": x1, "y1": y1}), printed)
+        else:
+            b = read_box_info(ocr, img, sp["box"], scale=SECOND_SCALE)
+            second = strip_printed(b["text"], printed)
+            if not warn and min(a["score"], b["score"]) < CONF_MIN:
+                warn = R_CONF
+    except Cancelled:
+        raise
+    except Exception:
+        failed = True
+    r = decide(sp, first, second, lines, path="A", is_docx=False, second_failed=failed)
+    if warn == R_PRINTED:       # 값이 서식 인쇄 글자뿐: 빈 값 사유 대신 이 사유로
+        return {**r, "status": "review", "reason": R_PRINTED}
+    return flag_review(r, warn)
 
 
 def read_new_fields(fm, first, page_of, model, proc, pages, lines_list, is_docx, check):
@@ -331,5 +381,5 @@ from Fuc.path_b_vlm.path_b_vlm import ask, garbled, load, with_ocr  # noqa: E402
 from Fuc.pdf_text.pdf_text import extract_text_layer  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
-from Fuc.hallucination_check.verify import decide, zoom_second  # noqa: E402,F401
-from Fuc.path_a_ocr.box_read import SECOND_SCALE, box_pixels, read_box  # noqa: E402,F401
+from Fuc.hallucination_check.verify import R_CONF, R_EDGE, R_PRINTED, decide, flag_review, zoom_second  # noqa: E402,F401
+from Fuc.path_a_ocr.box_read import CONF_MIN, SECOND_SCALE, box_pixels, read_box, read_box_info, strip_printed  # noqa: E402,F401

@@ -1,7 +1,8 @@
 """문서 양식(칸·칸 종류·칸 상자·AI 질문) 만들기. 코드에는 양식을 두지 않는다.
 - 사용자 양식만 있다: 새 문서 종류.json (storage.custom_forms). 칸마다 이름·종류(kind)·칸 상자(box)를 저장하고, 종류가 없으면 칸 이름으로 짐작한다.
 - 기본 양식 6종(DB/기본 양식.json)은 2026-12-02에 지웠다(2단계 대조 결정 4).
-모양: {"id", "name", "words", "fields": {key: 칸 설정}, "rules": []}"""
+모양: {"id", "name", "words", "fields": {key: 칸 설정}, "rules": []}
+- words: 빈 서식에 인쇄된 글자(제목·고유 문구). 양식 판별에 쓴다(2026-12-02). 칸 설정의 printed: 칸 상자 안에 인쇄된 글자('(서명 또는 인)')."""
 import re
 
 KINDS = ("name", "person", "date", "amount", "number", "text", "flag", "owners", "grade", "choice")
@@ -44,8 +45,8 @@ def valid_box(box):
     return {"page": box["page"], **dict(zip(("x0", "y0", "x1", "y1"), xy))}
 
 
-def custom_form(name, fields):
-    """사용자 양식 하나. fields: [{"label", "kind"?, "box"?}] 또는 칸 이름 목록(옛 형식)."""
+def custom_form(name, fields, words=None):
+    """사용자 양식 하나. fields: [{"label", "kind"?, "box"?, "printed"?}] 또는 칸 이름 목록(옛 형식). words: 서식 인쇄 글자."""
     out = {}
     for f in fields:
         label = (f.get("label") if isinstance(f, dict) else str(f)).strip()
@@ -54,9 +55,12 @@ def custom_form(name, fields):
         box = valid_box(f.get("box")) if isinstance(f, dict) else None
         if box:
             out[label]["box"] = box
+        printed = f.get("printed") if isinstance(f, dict) else None
+        if isinstance(printed, list) and printed:
+            out[label]["printed"] = [str(x) for x in printed if str(x).strip()]
         if kind == "flag":      # 기본 양식처럼 있음/없음을 확인할 낱말('주차 여부' → '주차')
             out[label]["flag_word"] = re.sub(r"\s|(유무|여부)$", "", label)
-    return {"id": "custom", "name": name, "words": [], "fields": out, "rules": []}
+    return {"id": "custom", "name": name, "words": [str(w) for w in words or [] if str(w).strip()], "fields": out, "rules": []}
 
 
 def question(spec):
