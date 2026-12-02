@@ -411,3 +411,21 @@ def test_bad_number_format_is_review_and_value_kept(tmp_path, monkeypatch, cert_
     f = by_label(run(tmp_path, cert_lines))
     assert f["연락처"]["status"] == "review" and f["연락처"]["value"] == "02=321-2337"
     assert f["연락처"]["reason"] == "번호 형식이 맞지 않음 — 확인하세요"
+
+
+# 주소 칸은 띄어쓰기·쉼표 차이를 같은 값으로 본다(2026-12-02 사용자 결정). 값은 읽은 그대로 둔다.
+@pytest.mark.parametrize("label, first, second, same", [
+    ("주소", "서울특별시 중구 세종대로 110, 3층", "서울특별시중구 세종대로110 3층", True),
+    ("소재지", "경기도 수원시, 팔달구", "경기도 수원시，팔달구", True),
+    ("주소", "제주시 연북로 12", "제주시 연복로 12", False),
+    ("과정명", "기초, 심화", "기초 심화", False),
+])
+def test_address_ignores_space_and_comma(label, first, second, same):
+    from Fuc.hallucination_check.verify import same_value
+    assert same_value({"label": label, "kind": "text"}, first, second) is same
+
+
+def test_address_value_kept_as_read():
+    r = decide({"label": "주소", "kind": "text"}, "중구 세종대로 110, 3층", "중구 세종대로110 3층",
+               L(["주소 중구 세종대로 110, 3층"]), path="A", is_docx=False)
+    assert r["status"] == "auto" and r["value"] == "중구 세종대로 110, 3층"

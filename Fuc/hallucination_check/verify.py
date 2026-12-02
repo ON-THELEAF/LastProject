@@ -46,12 +46,25 @@ def flag_review(r, reason):
     return {**r, "status": "review", "reason": reason, "candidates": [r["value"]] if r["value"] else []}
 
 
-def _same(kind, a, b, spec):
+ADDR_LABEL = r"주소|소재지|거소"
+
+
+def is_address(spec):
+    return bool(re.search(ADDR_LABEL, spec["label"]))
+
+
+def same_value(spec, a, b):
+    """두 판독값이 같은가. 주소 칸은 띄어쓰기·쉼표 차이를 같은 값으로 본다(2026-12-02 사용자 결정, 저장 값은 그대로)."""
+    kind = spec["kind"]
     x, y = norm(kind, clean(kind, a, spec)), norm(kind, clean(kind, b, spec))
     if x is None or y is None or x == "" or y == "":
         return False
-    return x == y or (isinstance(x, str) and isinstance(y, str)
-                      and squash(unicodedata.normalize("NFKC", x)) == squash(unicodedata.normalize("NFKC", y)))
+    if x == y or not (isinstance(x, str) and isinstance(y, str)):
+        return x == y
+    x, y = squash(unicodedata.normalize("NFKC", x)), squash(unicodedata.normalize("NFKC", y))
+    if is_address(spec):
+        x, y = x.replace(",", ""), y.replace(",", "")
+    return x == y
 
 
 def decide(spec, first, second, lines, *, path, is_docx, second_failed=False):
@@ -63,7 +76,7 @@ def decide(spec, first, second, lines, *, path, is_docx, second_failed=False):
     if is_docx:
         sec = None
     else:
-        sec = False if second_failed or second is None or empty else _same(kind, first, second, spec)
+        sec = False if second_failed or second is None or empty else same_value(spec, first, second)
     if empty:
         reason = R_EMPTY
     elif id_format_bad(spec, value):
