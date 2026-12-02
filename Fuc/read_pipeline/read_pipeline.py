@@ -292,13 +292,18 @@ def read_fields(fm, model, proc, ocr, pages, lines_list, is_docx, check):
     path = {k: "A" if sp.get("box") and k not in note else "B" for k, sp in specs.items()}
     asked = [k for k in specs if is_docx or path[k] == "B"]
     got = joint_answers(model, proc, fm, {0: asked}, pages, lines_list, is_docx, check) if asked else {}
-    out = []
+    out, aligned = [], {}
     for key, sp in specs.items():
         check()
         if key not in asked:
             pi = sp["box"]["page"] - 1
-            r = read_a_field(sp, model, proc, ocr, pages[pi], lines_list[pi], check)
-            out.append(_row(key, sp, r, pi, list(box_pixels(sp["box"], pages[pi].size)), "A", lines_list[pi], False))
+            if pi not in aligned:
+                aligned[pi] = align_page(fm, pages[pi], lines_list[pi], pi + 1)
+            img, m, failed = aligned[pi]
+            r = read_a_field(sp, model, proc, ocr, img, lines_list[pi], check)
+            box = box_pixels(sp["box"], img.size)
+            out.append(_row(key, sp, flag_review(r, R_ALIGN) if failed else r, pi,
+                            to_page(m, box) if m else list(box), "A", lines_list[pi], False))
         elif path[key] == "A":      # DOCX의 상자 있는 칸: 문서 글자 대조만으로 판정(FEAT-022 예외)
             r = decide(sp, got.get(key, {}).get("ans", ""), None, lines_list[0], path="A", is_docx=True)
             out.append(_row(key, sp, r, 0, None, "A", lines_list[0], True))
@@ -307,6 +312,15 @@ def read_fields(fm, model, proc, ocr, pages, lines_list, is_docx, check):
             r = _b_decide(sp, g.get("ans", ""), g.get("ans2"), 0, model, proc, pages, lines_list, is_docx, note.get(key, ""))
             out.append(_row(key, sp, r, 0, None, "B", lines_list[0], is_docx))
     return out
+
+
+def align_page(fm, img, lines, page):
+    """A경로 칸을 자르기 전에 페이지를 등록 서식 자리에 맞춘다 → (읽을 이미지, 변환 또는 None, 정렬 실패 여부).
+    인쇄 글자 위치가 저장되지 않은 옛 양식은 그대로 읽는다."""
+    if not fm.get("anchors"):
+        return img, None, False
+    m = find_transform(lines, fm["anchors"], page, img.size)
+    return (img, None, True) if m is None else (warp(img, m), m, False)
 
 
 def read_a_field(sp, model, proc, ocr, img, lines, check):
@@ -381,5 +395,6 @@ from Fuc.path_b_vlm.path_b_vlm import ask, garbled, load, with_ocr  # noqa: E402
 from Fuc.pdf_text.pdf_text import extract_text_layer  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
-from Fuc.hallucination_check.verify import R_CONF, R_EDGE, R_PRINTED, decide, flag_review, zoom_second  # noqa: E402,F401
+from Fuc.hallucination_check.verify import R_ALIGN, R_CONF, R_EDGE, R_PRINTED, decide, flag_review, zoom_second  # noqa: E402,F401
+from Fuc.path_a_ocr.align import find_transform, to_page, warp  # noqa: E402
 from Fuc.path_a_ocr.box_read import CONF_MIN, SECOND_SCALE, box_pixels, read_box, read_box_info, strip_printed  # noqa: E402,F401

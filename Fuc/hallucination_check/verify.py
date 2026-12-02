@@ -16,6 +16,22 @@ R_B = "처음 보는 칸(B경로) — 확인하세요"
 R_EDGE = "글자가 칸 상자 가장자리에 걸림 — 확인하세요"
 R_CONF = "OCR 확신도가 낮음 — 확인하세요"
 R_PRINTED = "서식 인쇄 글자만 읽힘 — 확인하세요"
+R_ALIGN = "페이지를 서식 자리에 맞추지 못함 — 확인하세요"
+R_FORMAT = "번호 형식이 맞지 않음 — 확인하세요"
+
+# 번호 칸 형식(2026-12-02 사용자 결정, FEAT-022 예외): 숫자와 '-'만, 자릿수 모양이 맞아야 한다.
+# 맞지 않으면 확인 필요로만 보낸다(값을 고치지 않고, 형식이 맞다고 자동 확정을 늘리지도 않는다).
+ID_FORMATS = (
+    (r"전화|연락처|휴대|핸드폰|팩스", r"0\d{1,2}-?\d{3,4}-?\d{4}"),
+    (r"주민등록번호|외국인등록번호|법인등록번호", r"\d{6}-?\d{7}"),
+    (r"사업자(등록)?번호", r"\d{3}-?\d{2}-?\d{5}"),
+)
+
+
+def id_format_bad(spec, value):
+    """번호 칸인데 형식이 틀렸는지. 번호 칸이 아니면 False."""
+    label = re.sub(r"\s", "", spec["label"])
+    return any(re.search(lab, label) and not re.fullmatch(pat, value.strip()) for lab, pat in ID_FORMATS)
 
 
 def zoom_second(spec):
@@ -50,6 +66,8 @@ def decide(spec, first, second, lines, *, path, is_docx, second_failed=False):
         sec = False if second_failed or second is None or empty else _same(kind, first, second, spec)
     if empty:
         reason = R_EMPTY
+    elif id_format_bad(spec, value):
+        reason = R_FORMAT
     elif second_failed or (not is_docx and second is None):
         reason = R_FAILED
     elif sec is False:

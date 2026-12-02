@@ -45,7 +45,7 @@ def valid_box(box):
     return {"page": box["page"], **dict(zip(("x0", "y0", "x1", "y1"), xy))}
 
 
-def custom_form(name, fields, words=None):
+def custom_form(name, fields, words=None, anchors=None):
     """사용자 양식 하나. fields: [{"label", "kind"?, "box"?, "printed"?}] 또는 칸 이름 목록(옛 형식). words: 서식 인쇄 글자."""
     out = {}
     for f in fields:
@@ -60,7 +60,8 @@ def custom_form(name, fields, words=None):
             out[label]["printed"] = [str(x) for x in printed if str(x).strip()]
         if kind == "flag":      # 기본 양식처럼 있음/없음을 확인할 낱말('주차 여부' → '주차')
             out[label]["flag_word"] = re.sub(r"\s|(유무|여부)$", "", label)
-    return {"id": "custom", "name": name, "words": [str(w) for w in words or [] if str(w).strip()], "fields": out, "rules": []}
+    return {"id": "custom", "name": name, "words": [str(w) for w in words or [] if str(w).strip()],
+            "anchors": [a for a in anchors or [] if isinstance(a, dict) and {"text", "x", "y"} <= a.keys()], "fields": out, "rules": []}
 
 
 def question(spec):

@@ -351,3 +351,63 @@ def test_storage_keeps_words_and_printed(tmp_path, monkeypatch):
     fm = custom_forms()["위임장"]
     assert fm["words"] == ["인감증명서 발급 위임장"] and fm["fields"]["성명"]["printed"] == ["(서명 또는 날인)"]
     assert custom_types() == {"위임장": ["성명"]}
+
+
+# ── 2026-12-02 방법 1: 스캔 페이지를 등록 서식 자리에 맞춘 뒤 상자를 자른다 ──
+from Fuc.path_a_ocr.align import ALIGN_MIN, find_transform  # noqa: E402
+
+_WORDS = ["가나", "다라", "마바", "사아", "자차", "카타", "파하", "거너"]
+_ANCH = [{"text": t, "page": 1, "x": .1 + .1 * i, "y": .1 + .1 * (i % 3)} for i, t in enumerate(_WORDS)]
+
+
+def _page_lines(anchors, size, dx, dy, deg):
+    import math
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    out = []
+    for a in anchors:
+        x, y = a["x"] * size[0], a["y"] * size[1]
+        u, v = c * x - s * y + dx, s * x + c * y + dy
+        out.append({"text": a["text"], "parts": [{"text": a["text"], "x0": u - 20, "x1": u + 20, "y0": v - 8, "y1": v + 8}]})
+    return out
+
+
+def test_find_transform_recovers_shift_and_rotation():
+    size = (1000, 1400)
+    m = find_transform(_page_lines(_ANCH, size, 9, -7, 1.2), _ANCH, 1, size)
+    assert m is not None and abs(m[2] - 9) < 1 and abs(m[3] + 7) < 1
+
+
+def test_find_transform_fails_without_enough_anchors():
+    size = (1000, 1400)
+    few = _ANCH[:ALIGN_MIN - 1]
+    assert find_transform(_page_lines(few, size, 3, 3, 0), few, 1, size) is None
+
+
+def test_align_failure_sends_a_fields_to_review(tmp_path, monkeypatch, cert_lines):
+    p = tmp_path / "forms.json"
+    p.write_text(json.dumps({"수료증": {"fields": [{"label": "과정명", "kind": "text", "box": BOX}], "anchors": _ANCH}},
+                            ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("BD_CUSTOM", str(p))
+    Calls(monkeypatch, {.1: "데이터 분석 실무 과정"})
+    f = by_label(run(tmp_path, cert_lines))
+    assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "페이지를 서식 자리에 맞추지 못함 — 확인하세요"
+
+
+# ── 2026-12-02 방법 2: 번호 칸 형식 검사(맞지 않으면 확인 필요로만, 값은 고치지 않음) ──
+@pytest.mark.parametrize("label, value, bad", [
+    ("연락처", "02-321-2337", False), ("연락처", "02=321-2337", True), ("휴대전화번호", "010-1234-567", True),
+    ("주민등록번호", "920612-1445267", False), ("주민등록번호", "920612-144526", True),
+    ("사업자등록번호", "421-61-78625", False), ("사업자등록번호", "421-6l-78625", True),
+    ("등록번호", "190너 4311", False), ("주소", "서울 중구 1-2", False),
+])
+def test_id_format(label, value, bad):
+    from Fuc.hallucination_check.verify import id_format_bad
+    assert id_format_bad({"label": label}, value) is bad
+
+
+def test_bad_number_format_is_review_and_value_kept(tmp_path, monkeypatch, cert_lines):
+    register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": {**BOX, "x0": .2}}, {"label": "연락처", "kind": "text", "box": BOX}])
+    Calls(monkeypatch, {.1: "02=321-2337", .2: "김하늘"}, zoom={.2: "김하늘"})
+    f = by_label(run(tmp_path, cert_lines))
+    assert f["연락처"]["status"] == "review" and f["연락처"]["value"] == "02=321-2337"
+    assert f["연락처"]["reason"] == "번호 형식이 맞지 않음 — 확인하세요"
