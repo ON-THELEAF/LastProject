@@ -45,3 +45,5 @@ Fuc/results/
 # 웹 화면 빌드(npm install / npm run build로 다시 만듦)
 node_modules/
 dist/
+서식 받음/
+실제 문서/
