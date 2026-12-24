@@ -3,7 +3,7 @@
 
 찾는 규칙은 kordoc(MIT License, Copyright (c) 2026 chrisryugj, https://github.com/chrisryugj/kordoc)
 src/redact-rules.ts 를 참고해 다시 썼다(코드를 옮기지 않음): 주민·외국인등록번호 앞 6자리 생년월일 검증과 성별 자리로 세기 정하기,
-'법인' 라벨이 있으면 주민번호로 보지 않기, 전화번호 가입자 번호가 모두 0이면 자리표시자로 보기.
+'법인' 라벨이 있으면 주민번호로 보지 않기(여기서는 '법인등록번호' 라벨이 바로 앞일 때만), 전화번호 가입자 번호가 모두 0이면 자리표시자로 보기.
 가린 사본은 pypdfium2(Apache-2.0)로 쪽을 그림으로 만들고 Pillow로 칠한 뒤 그림만 담은 PDF로 묶는다(PyMuPDF는 쓰지 않음)."""
 import re
 from pathlib import Path
@@ -17,7 +17,7 @@ RRN_RE = re.compile(rf"(?<!\d)(\d{{6}})(\s*{SEP}?\s*)(\d{{7}})(?!\d)")
 PHONE_RE = re.compile(r"(?<!\d)(01[016789]|02|0[3-6][1-5]|070|050\d)(\)?[-.\s]?)(\d{3,4})([-.\s]?)(\d{4})(?!\d)")
 ACCOUNT_RE = re.compile(r"(?<![\d-])\d[\d\s-]{8,}\d(?![\d-])")
 ACCOUNT_BARE_RE = re.compile(r"(?<![\d-])\d{2,6}(?:-\d{2,7}){1,3}(?![\d-])")
-CORP_NEAR = 12      # 이 글자 수 안에 '법인' 라벨이 있어야 법인등록번호로 본다
+CORP_LABEL_RE = re.compile(r"법인등록번호[:：]?$")   # 번호 바로 앞(띄어쓰기 무시)이 이 라벨일 때만 법인등록번호로 본다
 
 
 def _corp_ok(digits):
@@ -28,11 +28,11 @@ def _corp_ok(digits):
 
 def _rrn_spans(text):
     """6-7자리 숫자는 모두 주민·외국인등록번호로 보고 뒷자리를 가린다(생년월일 검증 안 함: OCR 한 글자 오독에도 새지 않게).
-    바로 앞에 '법인' 라벨이 있고 법인 검증 숫자가 맞을 때만 뺀다."""
+    칸 이름이나 번호 바로 앞 라벨이 '법인등록번호'이고 법인 검증 숫자가 맞을 때만 뺀다(애매하면 가림)."""
     out = []
     for m in RRN_RE.finditer(text):
-        near = re.sub(r"\s", "", text[max(0, m.start() - CORP_NEAR):m.start()])
-        if "법인" in near and _corp_ok(m[1] + m[3]):
+        before = re.sub(r"\s", "", text[:m.start()])
+        if CORP_LABEL_RE.search(before) and _corp_ok(m[1] + m[3]):
             continue
         out.append((m.start(3), m.end(3)))
     return out
@@ -64,7 +64,7 @@ def _account_spans(text, context):
 def find_spans(text, opts, context=""):
     """가릴 글자 자리 [(시작, 끝)…]. context: 칸 이름 등 값 앞의 글."""
     spans = []
-    if opts.get("rrn"):     # 칸 이름을 앞에 붙여 '법인' 라벨을 보고, 자리는 값 기준으로 되돌린다
+    if opts.get("rrn"):     # 칸 이름을 앞에 붙여 '법인등록번호' 라벨을 보고, 자리는 값 기준으로 되돌린다
         shift = len(context) + 1
         spans += [(s - shift, e - shift) for s, e in _rrn_spans(context + " " + text)]
     if opts.get("phone"):
