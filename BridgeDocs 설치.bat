@@ -4,6 +4,8 @@ rem BridgeDocs first-time setup: Python packages, screen build, AI models (about
 rem Needs: Git, Python 3.11, Node.js, NVIDIA GPU 12GB+ and internet.
 cd /d "%~dp0"
 set "VENV=%USERPROFILE%\.venvs\bridgedocs"
+rem BD_VENV: install into another folder (used to test setup without touching the real venv)
+if defined BD_VENV set "VENV=%BD_VENV%"
 set "PY=%VENV%\Scripts\python.exe"
 if not exist "%PY%" (
   py -3.11 -m venv "%VENV%" || (echo [error] Python 3.11 not found. Install it from python.org. & pause & exit /b 1)
