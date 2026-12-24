@@ -140,6 +140,13 @@ def page_lines():
              {"text": "주소 서울시 중구 세종대로 110", "parts": [P("주소", 0), P("서울시 중구 세종대로 110", 60)]}]]
 
 
+def test_empty_pieces_get_no_number():
+    from Fuc.read_pipeline.engine_v2 import pieces_of
+    P = lambda t, x: {"text": t, "x0": x, "y0": 0, "x1": x + 9, "y1": 9}
+    ps = pieces_of([[{"text": "a b", "parts": [P("a", 0), P(" ", 10), P("b", 20)]}]], ["pdf_text"])
+    assert [(p["id"], p["text"]) for p in ps] == [("1-1", "a"), ("1-2", "b")]
+
+
 def test_pieces_numbered_in_reading_order():
     from Fuc.read_pipeline.engine_v2 import pieces_of
     ps = pieces_of(page_lines(), ["ocr"])
@@ -178,9 +185,9 @@ def test_value_from_ids_ambiguous_repeat_is_review():
 
 def test_parse_ids_answer():
     from Fuc.read_pipeline.engine_v2 import parse_ids_answer
-    ans = '```json\n{"성명": [["1-2", "김하늘"]], "주소": null, "기타": [["1-3"]]}\n```'
-    got = parse_ids_answer(ans, ["성명", "주소", "기타"])
-    assert got == {"성명": [["1-2", "김하늘"]], "주소": None, "기타": "bad"}
+    ans = "항목: 성명: [1-2] 김하늘\n주소: 없음\n기타: [1-3]\n주소2: [1-4] 서울시 중구\n주소2: [1-5] 세종대로 110\n모름: [1-6] x\n설명 문장"
+    got = parse_ids_answer(ans, ["성명", "주소", "기타", "주소2"])
+    assert got == {"성명": [["1-2", "김하늘"]], "주소": None, "기타": "bad", "주소2": [["1-4", "서울시 중구"], ["1-5", "세종대로 110"]]}
 
 
 def test_new_engine_flow_box_auto_ai_review(tmp_path, monkeypatch, cert_lines):
@@ -196,7 +203,7 @@ def test_new_engine_flow_box_auto_ai_review(tmp_path, monkeypatch, cert_lines):
     def fake_ask(model, proc, img, prompt, max_new=64):
         asked.append(prompt)
         pid = re.search(r"\[(\d+-\d+)\] [^\[\n]*데이터 분석", prompt)[1]
-        return ['{"과정명": [["%s", "데이터분석 실무 과정"]]}' % pid, img.size]     # 띄어쓰기만 다르게 답해도 원래 글자로
+        return ["과정명: [%s] 데이터분석 실무 과정" % pid, img.size]     # 띄어쓰기만 다르게 답해도 원래 글자로
     monkeypatch.setattr(engine_v2, "ask", fake_ask)
     monkeypatch.setattr(engine_v2, "zoom_raw", lambda *a, **k: "")
     r = run(tmp_path, cert_lines)

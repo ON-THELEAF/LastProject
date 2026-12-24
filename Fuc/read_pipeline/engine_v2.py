@@ -3,7 +3,6 @@
 - AI 칸(위치 출처 'AI'): Qwen은 값을 쓰지 않고 "조각 번호 + 그 조각에서 잘라 낼 부분"으로만 답한다.
   잘라 낼 부분은 띄어쓰기 차이만 허용해 조각 안에서 찾고, 값은 조각의 원래 글자다. 상태는 늘 확인 필요.
 옛 방식 코드는 측정이 끝날 때까지 read_pipeline에 그대로 둔다(설계 2026-12-24)."""
-import json
 import os
 import re
 
@@ -26,6 +25,8 @@ def pieces_of(lines_list, routes):
         src = "pdf" if routes[pi] == "pdf_text" else "ocr"
         for li, L in enumerate(lines or []):
             for p in L.get("parts") or [L]:
+                if not p["text"].strip():     # 빈 조각은 번호를 주지 않는다(Qwen 목록만 길어짐)
+                    continue
                 n += 1
                 out.append({"id": f"{pi + 1}-{n}", "page": pi, "line": li, "order": len(out), "text": p["text"],
                             "x0": p["x0"], "y0": p["y0"], "x1": p["x1"], "y1": p["y1"], "score": p.get("score", 1.0), "source": src})
@@ -41,43 +42,42 @@ def numbered_list(pieces, page):
     return "\n".join("  ".join(v) for _, v in sorted(rows.items()))
 
 
-IDS_PRE = ("이것은 문서에서 항목 값이 적힌 글자 조각을 고르는 작업입니다. 아래 글자 조각마다 [번호]가 붙어 있습니다. "
-           "항목마다 값이 들어 있는 조각 번호와, 그 조각에서 값에 해당하는 부분을 조각에 적힌 그대로 옮겨 "
-           "JSON 객체 하나로만 답하세요(설명 없이). 형식: {\"항목\": [[\"번호\", \"부분\"]]}. "
-           "값이 여러 조각에 걸치면 읽는 순서대로 여러 개를 쓰세요. 값이 없으면 null. 값을 새로 쓰거나 고치지 마세요.\n")
+ANSWER_FORM = ("한 줄에 하나씩 '항목: [번호] 부분' 으로만 답하세요(설명 없이). 부분은 그 조각에 적힌 글자 그대로 옮기고, "
+               "값을 새로 쓰거나 고치지 마세요. 값이 두 조각에 걸치면 같은 항목을 읽는 순서대로 두 줄 쓰세요. 값이 없으면 '항목: 없음'.\n"
+               "예:\n성명: [1-9] 김하늘\n주소: [1-17] 서울시 중구\n주소: [1-18] 세종대로 110\n비고: 없음\n")
+IDS_PRE = "이것은 문서에서 항목 값이 적힌 글자 조각을 고르는 작업입니다. 아래 글자 조각마다 [번호]가 붙어 있습니다. " + ANSWER_FORM
 NEW_IDS_Q = ("이것은 처음 보는 문서에서 꼭 필요한 항목(사람 이름·날짜·금액·주소·번호 등)을 15개 이하로 골라, 값이 적힌 글자 조각을 "
-             "고르는 작업입니다. 아래 글자 조각마다 [번호]가 붙어 있습니다. 항목 이름을 키로, 값이 들어 있는 조각 번호와 그 조각에서 "
-             "값에 해당하는 부분을 조각에 적힌 그대로 옮겨 JSON 객체 하나로만 답하세요(설명 없이). "
-             "형식: {\"항목\": [[\"번호\", \"부분\"]]}. 값을 새로 쓰거나 고치지 마세요.\n")
+             "고르는 작업입니다. 아래 글자 조각마다 [번호]가 붙어 있습니다. 항목 이름은 문서에 적힌 칸 이름으로 쓰세요. " + ANSWER_FORM)
 
 
 def ids_question(fm, keys, pieces, page):
     items = "\n".join(f'- "{k}": {joint_item(fm["fields"][k])}' for k in keys)
-    return IDS_PRE + "항목:\n" + items + "\n\n글자 조각:\n" + numbered_list(pieces, page)
+    form = "\n".join(f"{k}:" for k in keys)     # 채울 답 양식: 줄 첫머리를 항목 이름에 묶어 형식이 무너지지 않게
+    return IDS_PRE + "항목:\n" + items + "\n\n글자 조각:\n" + numbered_list(pieces, page) + "\n\n아래 양식의 각 줄을 채워 답하세요:\n" + form
 
 
-def _json_obj(ans):
-    m = re.search(r"\{.*\}", ans or "", re.S)
-    try:
-        data = json.loads(m[0]) if m else None
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _pairs_ok(v):
-    return isinstance(v, list) and v and all(isinstance(x, list) and len(x) == 2 and all(isinstance(y, str) for y in x) for x in v)
+LINE_RE = re.compile(r"^\s*[-*]?\s*([^:：\[\]]+?)\s*[:：]\s*(.*)$")
+PIECE_RE = re.compile(r"^\[(\d+-\d+)\]\s*(.*)$")
 
 
 def parse_ids_answer(ans, keys=None):
-    """답 → {항목: [[번호, 부분], …] | None(값 없음) | 'bad'(모양이 틀림)}. keys를 주면 그 항목만."""
-    data = _json_obj(ans) or {}
+    """답('항목: [번호] 부분' 줄들) → {항목: [[번호, 부분], …] | None(값 없음) | 'bad'(모양이 틀림)}. keys를 주면 그 항목만."""
     out = {}
-    for k, v in data.items():
-        k = str(k).strip()
-        if not k or (keys is not None and k not in keys):
+    for line in (ans or "").splitlines():
+        m = LINE_RE.match(re.sub(r"^\s*항목\s*[:：]\s*", "", line))     # 설명의 '항목:'을 그대로 따라 쓰는 답
+        if not m:
             continue
-        out[k] = None if v in (None, "없음", []) else v if _pairs_ok(v) else "bad"
+        k, rest = m[1].strip().strip('"'), m[2].strip()
+        if not k or (keys is not None and k not in keys) or out.get(k) == "bad":
+            continue
+        if rest in ("", "없음", "null", "None"):
+            out.setdefault(k, None)
+            continue
+        pm = PIECE_RE.match(rest)
+        if not pm or not pm[2].strip():
+            out[k] = "bad"
+            continue
+        out[k] = (out.get(k) or []) + [[pm[1], pm[2].strip()]]
     return out
 
 
