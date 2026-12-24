@@ -1,0 +1,135 @@
+"""개인정보 가리기(FEAT-040): 내보내기 값 가리기(SPEC-018)와 가린 사본 만들기(SPEC-019).
+원본 문서·확인 화면·서버 JSON 로그는 바꾸지 않는다.
+
+찾는 규칙은 kordoc(MIT License, Copyright (c) 2026 chrisryugj, https://github.com/chrisryugj/kordoc)
+src/redact-rules.ts 를 참고해 다시 썼다(코드를 옮기지 않음): 주민·외국인등록번호 앞 6자리 생년월일 검증과 성별 자리로 세기 정하기,
+'법인' 라벨이 있으면 주민번호로 보지 않기, 전화번호 가입자 번호가 모두 0이면 자리표시자로 보기.
+가린 사본은 pypdfium2(Apache-2.0)로 쪽을 그림으로 만들고 Pillow로 칠한 뒤 그림만 담은 PDF로 묶는다(PyMuPDF는 쓰지 않음)."""
+import datetime
+import re
+from pathlib import Path
+
+DEFAULT_MASK = {"rrn": True, "phone": False, "account": False}    # SPEC-018 기본값
+DPI = 150           # 읽을 때 쪽 그림과 같은 해상도(글자 조각 좌표가 이 기준)
+PAD = 2             # 칠하는 상자를 앞뒤로 넓히는 px
+
+RRN_RE = re.compile(r"(?<!\d)(\d{2})(\d{2})(\d{2})(\s*[-–]?\s*)([1-8])(\d{6})(?!\d)")
+PHONE_RE = re.compile(r"(?<![\d-])(01[016789]|02|0[3-6][1-5]|070|050\d)([-.\s]?)(\d{3,4})\2(\d{4})(?![\d-])")
+ACCOUNT_RE = re.compile(r"(?<![\d-])\d[\d\s-]{8,}\d(?![\d-])")
+
+
+def _birth_ok(yy, mm, dd, sex):
+    century = 1900 if sex in "1256" else 2000
+    try:
+        born = datetime.date(century + int(yy), int(mm), int(dd))
+    except ValueError:
+        return False
+    return born <= datetime.date.today()
+
+
+def _rrn_spans(text):
+    out = []
+    for m in RRN_RE.finditer(text):
+        before = re.sub(r"\s", "", text[max(0, m.start() - 40):m.start()])
+        if "법인" in before and "주민" not in before:     # 법인등록번호(6-7)는 주민번호로 보지 않는다
+            continue
+        if _birth_ok(m[1], m[2], m[3], m[5]):
+            out.append((m.start(5), m.end(6)))
+    return out
+
+
+def _phone_spans(text):
+    return [(m.start(3), m.end(3)) for m in PHONE_RE.finditer(text) if set(m[3] + m[4]) != {"0"}]
+
+
+def _account_spans(text, context):
+    """계좌 라벨이 값 앞(같은 줄)이나 칸 이름에 있을 때만. 끝 4자리만 남긴다."""
+    out = []
+    for m in ACCOUNT_RE.finditer(text):
+        if "계좌" not in context + text[max(0, m.start() - 20):m.start()]:
+            continue
+        digits = [i for i in range(m.start(), m.end()) if text[i].isdigit()]
+        out += [(i, i + 1) for i in digits[:-4]]
+    return out
+
+
+def find_spans(text, opts, context=""):
+    """가릴 글자 자리 [(시작, 끝)…]. context: 칸 이름 등 값 앞의 글."""
+    spans = []
+    if opts.get("rrn"):     # 칸 이름을 앞에 붙여 '법인' 라벨을 보고, 자리는 값 기준으로 되돌린다
+        shift = len(context) + 1
+        spans += [(s - shift, e - shift) for s, e in _rrn_spans(context + " " + text)]
+    if opts.get("phone"):
+        spans += _phone_spans(text)
+    if opts.get("account"):
+        spans += _account_spans(text, context)
+    return sorted({(max(0, s), e) for s, e in spans if e > 0})
+
+
+def mask_text(text, opts, context=""):
+    """→ (가린 글, 가린 자리). 숫자만 '*'로 바꾸고 '-'·띄어쓰기는 둔다."""
+    spans = find_spans(text or "", opts, context)
+    chars = list(text or "")
+    for s, e in spans:
+        for i in range(s, e):
+            if chars[i].isdigit():
+                chars[i] = "*"
+    return "".join(chars), spans
+
+
+def mask_value(field, opts):
+    """내보낼 칸 값 하나. 칸 이름을 문맥으로 쓴다(계좌번호 칸, 법인등록번호 칸)."""
+    return mask_text(str(field.get("value") or ""), opts, field.get("label", ""))[0]
+
+
+def _page_images(paths):
+    """원본 → 쪽 그림(PDF는 pypdfium2로 150dpi). 원본 파일은 읽기만 한다."""
+    import pypdfium2 as pdfium
+    from PIL import Image
+    out = []
+    for p in map(Path, paths):
+        if p.suffix.lower() == ".pdf":
+            pdf = pdfium.PdfDocument(p)
+            try:
+                out += [pdf[i].render(scale=DPI / 72).to_pil().convert("RGB") for i in range(len(pdf))]
+            finally:
+                pdf.close()
+        else:
+            with Image.open(p) as im:
+                out.append(im.convert("RGB"))
+    return out
+
+
+def piece_rects(lines_list, routes, opts):
+    """쪽마다 칠할 상자 [(쪽, x0, y0, x1, y1)]. 글자 줄 안에서 규칙을 찾고, 조각 일부만 걸리면 글자 수 비율로 자른다."""
+    rects = []
+    for pi, lines in enumerate(lines_list):
+        for L in lines or []:
+            parts = L.get("parts") or [L]
+            text, offs = "", []
+            for p in parts:
+                if text:
+                    text += " "
+                offs.append(len(text))
+                text += p["text"]
+            for s, e in find_spans(text, opts):
+                for p, o in zip(parts, offs):
+                    a, b = max(s, o), min(e, o + len(p["text"]))
+                    if a >= b:
+                        continue
+                    n, w = len(p["text"]), p["x1"] - p["x0"]
+                    rects.append((pi, p["x0"] + w * (a - o) / n - PAD, p["y0"] - PAD, p["x0"] + w * (b - o) / n + PAD, p["y1"] + PAD))
+    return rects
+
+
+def masked_copy(paths, out_path, opts, ocr):
+    """가린 사본(PDF, 그림만). 글자는 읽기와 같은 방법(PDF 안 글자 또는 OCR)으로 다시 얻는다. → 만든 파일 경로."""
+    from PIL import ImageDraw
+    import bridgedocs as bd
+    _, lines_list, routes = bd.read_pages([str(p) for p in paths], ocr, deskew=False)
+    images = _page_images(paths)
+    for pi, x0, y0, x1, y1 in piece_rects(lines_list, routes, opts):
+        ImageDraw.Draw(images[pi]).rectangle([round(x0), round(y0), round(x1), round(y1)], fill="black")
+    out_path = Path(out_path)
+    images[0].save(out_path, "PDF", save_all=True, append_images=images[1:], resolution=DPI)
+    return out_path

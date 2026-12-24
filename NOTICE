@@ -1,0 +1,9 @@
+BridgeDocs
+이 프로그램에는 아래 오픈소스에서 옮기거나 참고한 코드가 들어 있다. 라이선스 전문은 THIRD_PARTY/ 에 있다.
+
+kordoc 4.25.22 — MIT License, Copyright (c) 2026 chrisryugj (https://github.com/chrisryugj/kordoc)
+  - Fuc/path_a_ocr/ctc_beam.py: src/ocr/ctc-beam.ts 의 CTC prefix beam search를 파이썬으로 옮김
+  - Fuc/redact/redact.py: src/redact-rules.ts 의 찾기 규칙을 참고해 다시 씀
+  라이선스: THIRD_PARTY/kordoc-LICENSE
+
+함께 쓰는 라이브러리(코드는 옮기지 않음)와 라이선스는 README의 오픈소스 표에 있다.

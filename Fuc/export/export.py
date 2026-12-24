@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 import bridgedocs as bd
+from Fuc.redact.redact import DEFAULT_MASK, mask_value
 
 FORMATS = ("xlsx", "csv", "txt")
 
@@ -61,12 +62,15 @@ def review_left(docs: list[dict]) -> int:
     return sum(f["status"] == "review" for d in docs for f in d["fields"])
 
 
-def export_rows(docs: list[dict]) -> list[list]:
+def export_rows(docs: list[dict], mask: dict | None = None) -> list[list]:
+    """mask: 개인정보 가리기 옵션(FEAT-040). 값과 처음 읽은 값 열을 같이 가린다."""
+    mask = DEFAULT_MASK if mask is None else mask
     rows = [list(bd.EXPORT_COLUMNS)]
     for d in docs:
         for f in d["fields"]:
-            rows.append([", ".join(d.get("source") or []), d.get("doc_name") or "", f["label"], f["value"],
-                         bd.STATUS_LABEL.get(f["status"], f["status"]), f.get("read_value", f["value"]), f.get("reason"), f.get("page")])
+            first = {**f, "value": f.get("read_value", f["value"])}
+            rows.append([", ".join(d.get("source") or []), d.get("doc_name") or "", f["label"], mask_value(f, mask),
+                         bd.STATUS_LABEL.get(f["status"], f["status"]), mask_value(first, mask), f.get("reason"), f.get("page")])
     return rows
 
 
@@ -145,10 +149,11 @@ def _appended(path: Path, rows: list[list], sep: str = "\t") -> list[list]:
 
 
 def export_files(docs: list[dict], kinds: list[str], path_stem: Path, append: bool = False, sep: str = "\t",
-                 force: bool = False, only: list[str] | None = None) -> list[Path]:
+                 force: bool = False, only: list[str] | None = None, mask: dict | None = None) -> list[Path]:
     """고른 형식마다 파일 하나. append=True면 같은 이름의 기존 파일 뒤에 이어 붙인다(임시 파일에 먼저 쓰고 성공하면 바꿔치기).
     확인 필요 칸이 남았거나(force=True면 사용자가 승인한 것으로 보고 내보냄), 형식을 안 고르거나, JSON을 고르면
-    ValueError(화면에 그대로 보여 줄 한국어). only: 이 칸 이름들만 내보낸다. sep: TXT 구분 기호."""
+    ValueError(화면에 그대로 보여 줄 한국어). only: 이 칸 이름들만 내보낸다. sep: TXT 구분 기호.
+    mask: 개인정보 가리기 옵션 {"rrn","phone","account"}(없으면 주민번호 뒷자리만 가림, SPEC-018)."""
     if "json" in kinds:
         where = ", ".join(json_folders(docs)) or "문서 읽기 결과 폴더"
         raise ValueError(f"JSON은 문서를 읽을 때 이미 저장돼 있어요 — {where}")
@@ -168,7 +173,7 @@ def export_files(docs: list[dict], kinds: list[str], path_stem: Path, append: bo
     name = re.sub(r'[\\/:*?"<>|]', "", name).strip(" .") or "확정"
     if name.upper().split(".")[0] in bd.WIN_RESERVED:
         name = "_" + name
-    rows = export_rows(docs)
+    rows = export_rows(docs, mask)
     targets = {k: path_stem.parent / f"{name}.{k}" for k in kinds}
     content = {k: _appended(t, rows, sep) if append else rows for k, t in targets.items()}     # 다 확인한 뒤에 쓴다(일부만 쓰지 않게)
     writers = {"xlsx": write_xlsx, "csv": write_csv, "txt": lambda r, p: write_txt(r, p, sep)}
