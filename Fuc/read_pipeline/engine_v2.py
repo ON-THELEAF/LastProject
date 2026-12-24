@@ -103,20 +103,21 @@ def value_from_ids(answer, pieces, page=None):
     if answer == "bad":
         return {"value": "", "ids": [], "problem": R_IDS, "ambiguous": False}
     by_id = {p["id"]: p for p in pieces if page is None or p["page"] == page}
+    asked = [a[1] for a in answer]
     ids = [a[0] for a in answer]
     if len(set(ids)) != len(ids) or any(i not in by_id for i in ids):
-        return {"value": "", "ids": ids, "problem": R_IDS, "ambiguous": False}
+        return {"value": "", "ids": ids, "problem": R_IDS, "ambiguous": False, "parts": asked}
     orders = [by_id[i]["order"] for i in ids]
     if orders != sorted(orders):
-        return {"value": "", "ids": ids, "problem": R_IDS, "ambiguous": False}
+        return {"value": "", "ids": ids, "problem": R_IDS, "ambiguous": False, "parts": asked}
     parts = []
     for pid, part in answer:
         hits = _find_spaced(by_id[pid]["text"], part)
         if len(hits) != 1:
-            return {"value": "", "ids": ids, "problem": R_IDS_AMBIGUOUS if hits else R_IDS, "ambiguous": len(hits) > 1}
+            return {"value": "", "ids": ids, "problem": R_IDS_AMBIGUOUS if hits else R_IDS, "ambiguous": len(hits) > 1, "parts": asked}
         s, e = hits[0]
         parts.append(by_id[pid]["text"][s:e])
-    return {"value": " ".join(parts), "ids": ids, "problem": "", "ambiguous": False}
+    return {"value": " ".join(parts), "ids": ids, "problem": "", "ambiguous": False, "parts": asked}
 
 
 def union_box(pieces, ids):
@@ -152,7 +153,8 @@ def decide_ai(spec, got, second, second_failed):
     second_v = clean(spec["kind"], second, spec) if second else ""
     cands = list(dict.fromkeys(v for v in (value, second_v) if v))
     return {"value": value, "status": "review", "reason": reason, "candidates": cands,
-            "checks": {"second": sec, "ids": not got["problem"]}, "glyph_ids": got["ids"], "ambiguous": got["ambiguous"]}
+            "checks": {"second": sec, "ids": not got["problem"], "qwen_parts": got.get("parts")},   # qwen_parts: 측정용(Qwen이 옮긴 글자)
+            "glyph_ids": got["ids"], "ambiguous": got["ambiguous"]}
 
 
 def ai_row(key, sp, got, pieces, page, model, proc, pages, ocr, check):

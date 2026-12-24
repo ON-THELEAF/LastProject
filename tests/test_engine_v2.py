@@ -277,3 +277,12 @@ def test_ocr_candidate_keeps_earlier_reason():
 def test_field_named_hangmok_kept():
     from Fuc.read_pipeline.engine_v2 import parse_ids_answer
     assert parse_ids_answer("항목: [1-2] 김하늘", ["항목"]) == {"항목": [["1-2", "김하늘"]]}
+
+
+def test_qwen_parts_recorded_for_measurement():
+    from Fuc.read_pipeline.engine_v2 import decide_ai, pieces_of, value_from_ids
+    got = value_from_ids([["1-2", "김하늘"]], pieces_of(page_lines(), ["ocr"]))
+    bad = value_from_ids([["1-4", "세종대로 11O"]], pieces_of(page_lines(), ["ocr"]))
+    assert got["parts"] == ["김하늘"] and bad["parts"] == ["세종대로 11O"]
+    r = decide_ai({"label": "주소", "kind": "text"}, bad, None, False)
+    assert r["checks"]["qwen_parts"] == ["세종대로 11O"] and r["status"] == "review"
