@@ -18,7 +18,7 @@ svc = DesktopService(models)
 | 함수 | 하는 일 |
 |---|---|
 | `status()` | `{"models_ok", "missing", "message"}`. 모델이 없으면 읽기는 못 해요. |
-| `supported_suffixes()` | `[".pdf", ".png", ".jpg", ".jpeg", ".docx"]` |
+| `supported_suffixes()` | `[".pdf", ".png", ".jpg", ".jpeg"]` (2-3부터. `.docx`는 `rejected`의 `reason`: "이 파일은 읽을 수 없어요. Word에서 PDF로 저장한 뒤 넣어 주세요.") |
 | `preview_groups(files)` | 읽기 전에 **사용자에게 보여 주고 확인받을 묶음**. `{"groups": [{"name", "files"}], "rejected": [{"file", "reason"}]}`. `X_p1.png, X_p2.png`는 한 문서로 묶입니다. |
 | `start_read(files, out_dir, deskew, want=None, group=True)` | 작업(`ReadJob`)을 돌려줍니다. 돌려받은 직후 신호를 연결하세요. `want`: 사용자가 고른 칸 이름들(주면 문서 종류와 상관없이 그 칸만 읽음, 비면 AI가 정함). `group=False`: 사용자가 쪽 묶음을 거절 → 이미지마다 따로 읽음. |
 | `default_out_dir()` | 설치할 때 정한 저장 폴더(프로그램 옆 `설정.json`의 `"저장 폴더"`, 없으면 `문서\BridgeDocs 결과`). 읽기 결과 JSON·내보내기의 기본 자리 |
@@ -58,11 +58,13 @@ svc = DesktopService(models)
   - 알려진 6종이면 `doc_type`이 그 키예요.
   - 처음 보는 문서면 `doc_type: "custom"`, `doc_name: "위임장"` 같은 이름이 와요. 칸은 AI가 골라요.
   - `new_type: true`면 모든 칸이 확인 필요예요. 사용자가 **칸 이름 목록을 고치고 확정하면** `save_custom_type(doc_name, [칸 이름…])`을 부르세요. 다음에 같은 종류가 오면 그 칸들을 읽어요(`new_type: false`).
-  - 칸 종류를 정하려면 `save_custom_type(doc_name, [칸 이름…], {칸 이름: "date"|"amount"|"number"|"name"|"text"|"flag"})`. 빠진 칸은 이름으로 짐작해 같이 저장해요(보증금→금액, 시작일→날짜, 임대인→이름). 저장한 종류는 기본 양식과 같은 환각검증(형식·페이지 대조·다시 읽기·이름 확대)을 받아요.
+  - 칸 종류를 정하려면 `save_custom_type(doc_name, [칸 이름…], {칸 이름: 칸 종류})` (칸 종류 10가지: name, person, date, amount, number, text, flag, owners, grade, choice). 빠진 칸은 이름으로 짐작해 같이 저장해요(보증금→금액, 시작일→날짜, 임대인→이름). 저장한 종류의 칸도 모두 같은 검사(기능명세서 FEAT-022: 두 번째 판독·번호 검사·확인 필요 검사)를 받아요.
   - 저장된 종류 목록은 `custom_types()` → `{종류 이름: [칸 이름…]}`. 저장 파일이 깨져 있으면 `save_custom_type`이 덮어쓰지 않고 `ValueError`를 내요.
   - 확정한 칸 목록은 나중에 고치거나(`save_custom_type`을 같은 이름으로 다시 부르면 덮어씀) 지울 수 있어요(`delete_custom_type(name)`).
   - 새 문서 종류는 **모든 쪽**을 읽어요. 앞 쪽에서 찾은 칸은 뒤 쪽에서 다시 묻지 않고, 칸마다 찾은 쪽이 `page`에 들어가요.
 - 두 번째 판독이 실패하면(오류) 그 칸은 확인 필요(`reason`: "두 번째 판독 실패 — 확인하세요")로 와요.
+- (2-2 설계 후 추가) 칸마다 `source_of_box`(상자/AI), `glyph_ids`(값을 만든 글자 번호), `candidates`(OCR 후보 포함).
+- (2-2 설계 후 추가) 개인정보 가리기 엔진 함수: 내보내기 값 가리기, 가린 사본 만들기. 화면 연결은 2-B.
 
 ## 2. 확인 화면(판별)
 
