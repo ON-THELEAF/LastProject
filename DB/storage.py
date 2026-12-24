@@ -38,16 +38,19 @@ def custom_types():
 
 
 def custom_forms():
-    """사용자 양식 {종류 이름: 양식}. 칸마다 종류(kind)가 있어 기본 양식과 같은 검사를 받는다."""
-    return {k: custom_form(k, *_entry(v)) for k, v in _custom_raw().items()}
+    """사용자 양식 {종류 이름: 양식}. 칸마다 종류(kind)가 있어 기본 양식과 같은 검사를 받는다.
+    trial_left: 새 양식 시험 기간에 남은 건수(0이면 자동 확정 허용, SPEC-020)."""
+    return {k: {**custom_form(k, *_entry(v)), "trial_left": v.get("trial_left", 0) if isinstance(v, dict) else 0}
+            for k, v in _custom_raw().items()}
 
 
-def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=None, anchors=None):
+def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=None, anchors=None, trial=False):
     """새 문서 종류와 사용자가 확정한 칸 이름들을 저장한다(다음에 같은 종류가 오면 이 칸들을 읽음).
     kinds: 칸 이름 → 칸 종류(date·amount·name 등). 없는 칸은 이름으로 짐작해 함께 저장한다.
     boxes: 칸 이름 → 칸 상자(valid_box 모양). 틀린 상자는 저장하지 않는다(그 칸은 B경로).
     words: 빈 서식에 인쇄된 글자(양식 판별용). printed: 칸 이름 → 상자 안 인쇄 글자 목록(값에서 뺀다).
-    anchors: [{"text", "page", "x", "y"}] 빈 서식 인쇄 글자의 가운데(쪽 비율) — 스캔 페이지를 서식 자리에 맞출 때 쓴다."""
+    anchors: [{"text", "page", "x", "y"}] 빈 서식 인쇄 글자의 가운데(쪽 비율) — 스캔 페이지를 서식 자리에 맞출 때 쓴다.
+    trial: 한 번 읽은 문서로 등록한 양식(SPEC-020) — 처음 TRIAL_DOCS건은 자동 확정하지 않는다."""
     name = (name or "").strip()
     labels = list(dict.fromkeys(str(x).strip() for x in labels if str(x).strip()))
     if not name or not labels:
@@ -61,14 +64,29 @@ def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=N
     fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab)), **({"box": boxes[lab]} if lab in boxes else {}),
                **({"printed": list(printed[lab])} if printed.get(lab) else {})} for lab in labels]
     words = [str(w) for w in words or [] if str(w).strip()]
-    entry = {"fields": fields, "words": words, **({"anchors": list(anchors)} if anchors else {})}
-    data = {**current, name: entry if words or anchors else fields}
+    entry = {"fields": fields, "words": words, **({"anchors": list(anchors)} if anchors else {}),
+             **({"trial_left": TRIAL_DOCS} if trial else {})}
+    _write({**current, name: entry if words or anchors or trial else fields})
+    return custom_types()
+
+
+def _write(data):
     p = custom_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, p)      # 읽는 쪽이 반쯤 쓴 파일을 보지 않게
-    return custom_types()
+
+
+def count_trial(name, edited):
+    """시험 기간 양식의 문서 하나를 다 확인했을 때. 고친 칸이 있으면 다시 TRIAL_DOCS건부터, 없으면 하나 줄인다(0이 되면 기록을 지움)."""
+    data = _custom_raw(strict=True)
+    v = data.get(name)
+    if not isinstance(v, dict) or not v.get("trial_left"):
+        return
+    left = TRIAL_DOCS if edited else v["trial_left"] - 1
+    entry = {k: x for k, x in v.items() if k != "trial_left"}
+    _write({**data, name: {**entry, "trial_left": left} if left > 0 else entry})
 
 
 def delete_custom_type(name):
@@ -77,10 +95,7 @@ def delete_custom_type(name):
     if name not in data:
         raise ValueError(f"'{name}' 문서 종류가 없어요")
     del data[name]
-    p = custom_path()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    _write(data)
     return custom_types()
 
 
@@ -104,4 +119,4 @@ def save_result(doc):
 
 
 # 함수 안에서만 쓰는 다른 기능의 이름: 맨 아래에서 불러온다(서로 부르는 기능끼리 순환해도 됨)
-from DB.forms import KINDS, custom_form, field_kind, guess_kind, valid_box  # noqa: E402,F401
+from DB.forms import KINDS, TRIAL_DOCS, custom_form, field_kind, guess_kind, valid_box  # noqa: E402,F401

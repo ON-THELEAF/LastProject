@@ -151,10 +151,12 @@ class DesktopService:
         """사용자가 확정한 새 문서 종류: {종류 이름: [칸 이름]}."""
         return bd.custom_types()
 
-    def save_custom_type(self, name: str, labels: list[str], kinds: dict | None = None) -> dict:
-        """읽기 결과의 new_type이 True인 문서: 사용자가 칸 목록을 고치고 확정하면 저장한다. 다음에 같은 종류는 이 칸들을 읽는다."""
+    def save_custom_type(self, name: str, labels: list[str], kinds: dict | None = None, boxes: dict | None = None,
+                         words: list[str] | None = None, trial: bool = False) -> dict:
+        """읽기 결과의 new_type이 True인 문서: 사용자가 칸 목록을 고치고 확정하면 저장한다. 다음에 같은 종류는 이 칸들을 읽는다.
+        양식 등록 제안(propose_form)을 관리자가 고쳐 저장할 때는 boxes·words와 trial=True(처음 5건 자동 확정 안 함)."""
         try:
-            return bd.save_custom_type(name, labels, kinds)
+            return bd.save_custom_type(name, labels, kinds, boxes=boxes, words=words, trial=trial)
         except OSError as err:
             raise ValueError(f"새 문서 종류를 저장할 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
 
@@ -164,6 +166,11 @@ class DesktopService:
             return bd.delete_custom_type(name)
         except OSError as err:
             raise ValueError(f"새 문서 종류를 지울 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
+
+    @staticmethod
+    def propose_form(doc: dict) -> dict:
+        """확인을 끝낸 양식 모름 문서 → 새 양식 등록 제안(SPEC-020). 화면이 상자를 고친 뒤 save_custom_type(..., trial=True)."""
+        return bd.propose_form(doc)
 
     @staticmethod
     def save_doc(doc: dict) -> None:
@@ -191,7 +198,21 @@ class DesktopService:
         새 파일로 할지 이어 붙일지는 화면이 저장할 때마다 사용자에게 묻는다. JSON을 고르면 저장된 폴더를 알려 주는 ValueError.
         sep: TXT 구분 기호. force=True: 확인 필요 칸이 남아도 사용자가 승인했으니 내보낸다.
         only: 이 칸 이름들만 내보낸다(여러 문서를 한 파일로 묶을 때 사용자가 고른 칸)."""
-        return export.export_files(docs, kinds, path_stem, append, sep=sep, force=force, only=only)
+        out = export.export_files(docs, kinds, path_stem, append, sep=sep, force=force, only=only)
+        self._count_trials(docs)
+        return out
+
+    @classmethod
+    def _count_trials(cls, docs: list[dict]) -> None:
+        """내보낸 문서 중 시험 기간 양식(SPEC-020) 문서를 한 번씩 센다. 고친 칸(처음 읽은 값과 다름)이 있으면 다시 5건부터."""
+        trial = {k for k, v in bd.custom_forms().items() if v.get("trial_left")}
+        for d in docs:
+            if d.get("doc_name") in trial and not d.get("trial_counted"):
+                edited = any(f.get("read_value", f["value"]) != f["value"] for f in d["fields"])
+                bd.count_trial(d["doc_name"], edited)
+                d["trial_counted"] = True       # 같은 문서를 다시 내보내도 한 번만(결과 JSON에도 남김)
+                if d.get("json_path"):
+                    cls.save_doc(d)
 
     @staticmethod
     def field_labels(docs: list[dict]) -> list[str]:

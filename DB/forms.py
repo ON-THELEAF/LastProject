@@ -64,6 +64,34 @@ def custom_form(name, fields, words=None, anchors=None):
             "anchors": [a for a in anchors or [] if isinstance(a, dict) and {"text", "x", "y"} <= a.keys()], "fields": out, "rules": []}
 
 
+TRIAL_DOCS = 5      # 새로 등록한 양식은 처음 5건 자동 확정 안 함(SPEC-020)
+
+
+def propose_form(doc):
+    """확인을 끝낸 '양식 모름' 문서 → 새 양식 등록 제안 {"name", "fields": [{"label","kind","box"?}], "words"}.
+    상자는 확정 값을 만든 글자 자리(line_box, 쪽 px)를 쪽 비율로 바꾼 것. 관리자가 화면에서 고친 뒤 save_custom_type(trial=True)로 저장.
+    문서 이미지와 읽은 값은 저장하지 않는다: 서식 글자에서 값이 든 줄은 뺀다."""
+    if not doc.get("new_type"):
+        raise ValueError("양식 모름 문서만 새 양식으로 제안할 수 있어요")
+    if any(f["status"] == "review" for f in doc["fields"]):
+        raise ValueError("확인 필요 칸을 모두 끝낸 뒤 제안할 수 있어요")
+    sizes = doc.get("page_sizes") or []
+    fields = []
+    for f in doc["fields"]:
+        out = {"label": f["label"], "kind": f["kind"]}
+        b, pi = f.get("line_box"), (f.get("page") or 1) - 1
+        if b and f.get("value") and pi < len(sizes):
+            w, h = sizes[pi]
+            box = valid_box({"page": pi + 1, "x0": round(b[0] / w, 4), "y0": round(b[1] / h, 4), "x1": round(b[2] / w, 4), "y1": round(b[3] / h, 4)})
+            if box:
+                out["box"] = box
+        fields.append(out)
+    values = [re.sub(r"\s", "", f["value"]) for f in doc["fields"] if len(re.sub(r"\s", "", f.get("value") or "")) >= 2]
+    words = [w for page in doc.get("page_words") or [] for w in page
+             if w.strip() and not any(v in re.sub(r"\s", "", w) for v in values)]
+    return {"name": doc.get("doc_name") or "", "fields": fields, "words": words}
+
+
 def question(spec):
     """칸 하나를 묻는 질문. 양식에 질문이 있으면 그대로(+위치 힌트), 없으면 칸 이름과 종류로 만든다."""
     if spec.get("q"):

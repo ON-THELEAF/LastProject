@@ -210,7 +210,9 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None):
     pages, lines_list, routes = read_pages(paths, ocr, deskew)
     check()
     base = {"source": [Path(p).name for p in paths], "files": [str(Path(p).resolve()) for p in paths], "deskew": deskew,
-            "route": routes, "pages": len(lines_list), "doc_type": "custom"}
+            "route": routes, "pages": len(lines_list), "doc_type": "custom",
+            # 양식 등록 제안(SPEC-020)에 쓴다: 쪽 크기와 쪽 글자 줄(결과 JSON에만, 양식에는 값 줄을 빼고 저장)
+            "page_sizes": [list(p.size) for p in pages], "page_words": [[L["text"] for L in lines or []] for lines in lines_list]}
     forms = custom_forms()
     name, ranked = match_form(lines_list, forms)
     new_name = None
@@ -228,12 +230,22 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None):
     else:
         fm, first, page_of = custom_fields(model, proc, new_name, pages, lines_list, check)
         out = read_new_fields(fm, first, page_of, model, proc, pages, lines_list, check)
+    if name:
+        out = apply_trial(forms[name], out)
     n_rev = sum(o["status"] == "review" for o in out)
     return {**base, "doc_name": name or new_name, "new_type": not name, "fields": out,
             "summary": {"auto": len(out) - n_rev, "review": n_rev}}
 
 
 UNNAMED = "이름 없는 문서"
+R_TRIAL = "새 양식 시험 기간(처음 5건) — 확인하세요"
+
+
+def apply_trial(fm, out):
+    """시험 기간 양식(SPEC-020)이면 자동 확정 칸도 확인 필요로."""
+    if not fm.get("trial_left"):
+        return out
+    return [{**o, "status": "review", "reason": R_TRIAL} if o["status"] == "auto" else o for o in out]
 
 
 def b_second(model, proc, img, lines, spec, first, ans2):
