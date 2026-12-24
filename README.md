@@ -76,8 +76,8 @@
 | React 19 / Vite 8 / Tailwind CSS 4 / TypeScript 5 | 화면 | MIT (TypeScript는 Apache-2.0) | 가능 |
 | Astryx(@astryxdesign) 0.7.17 | 화면 부품 | MIT | 가능 |
 | Noto Sans KR (@fontsource) | 글꼴 | SIL OFL 1.1 | 가능(글꼴 단독 판매 금지) |
-| (예정) pypdfium2 | 가린 사본 쪽 이미지 | Apache-2.0 / BSD-3 | 가능 |
-| (참고 예정) kordoc | OCR 후보 알고리즘·개인정보 찾기 규칙 참고 | MIT | 가능(출처 표시) |
+| pypdfium2 5.14 | 가린 사본 쪽 이미지(Fuc/redact) | Apache-2.0 / BSD-3 | 가능 |
+| kordoc 4.25.22 | OCR 후보 빔 서치 파이썬 이식(Fuc/path_a_ocr/ctc_beam.py)·개인정보 찾기 규칙 참고(Fuc/redact). NOTICE·THIRD_PARTY/kordoc-LICENSE | MIT | 가능(출처 표시) |
 
 **모델 가중치**
 

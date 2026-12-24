@@ -193,12 +193,13 @@ class DesktopService:
     read_rows = staticmethod(export.read_rows)
 
     def export(self, docs: list[dict], kinds: list[str], path_stem: Path, append: bool = False, sep: str = "\t",
-               force: bool = False, only: list[str] | None = None) -> list[Path]:
+               force: bool = False, only: list[str] | None = None, mask: dict | None = None) -> list[Path]:
         """kinds: "xlsx"·"csv"·"txt" 중에서. append=True면 같은 이름의 기존 파일 뒤에 이어 붙인다(같은 문서 종류만).
         새 파일로 할지 이어 붙일지는 화면이 저장할 때마다 사용자에게 묻는다. JSON을 고르면 저장된 폴더를 알려 주는 ValueError.
         sep: TXT 구분 기호. force=True: 확인 필요 칸이 남아도 사용자가 승인했으니 내보낸다.
-        only: 이 칸 이름들만 내보낸다(여러 문서를 한 파일로 묶을 때 사용자가 고른 칸)."""
-        out = export.export_files(docs, kinds, path_stem, append, sep=sep, force=force, only=only)
+        only: 이 칸 이름들만 내보낸다(여러 문서를 한 파일로 묶을 때 사용자가 고른 칸).
+        mask: 개인정보 가리기 {"rrn","phone","account"}(없으면 주민번호 뒷자리만, FEAT-040)."""
+        out = export.export_files(docs, kinds, path_stem, append, sep=sep, force=force, only=only, mask=mask)
         self._count_trials(docs)
         return out
 
