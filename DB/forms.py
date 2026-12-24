@@ -5,6 +5,8 @@
 - words: 빈 서식에 인쇄된 글자(제목·고유 문구). 양식 판별에 쓴다(2026-12-02). 칸 설정의 printed: 칸 상자 안에 인쇄된 글자('(서명 또는 인)')."""
 import re
 
+from Fuc.redact.redact import find_spans
+
 KINDS = ("name", "person", "date", "amount", "number", "text", "flag", "owners", "grade", "choice")
 PRE = ("이것은 문서 이미지에 인쇄·기재된 글자를 그대로 옮겨 적는 작업입니다. "
        "설명이나 문장 없이 값만 한 줄로 답하세요. 문서에 없거나 읽을 수 없으면 '없음'이라고만 답하세요.\n")
@@ -64,6 +66,7 @@ def custom_form(name, fields, words=None, anchors=None):
             "anchors": [a for a in anchors or [] if isinstance(a, dict) and {"text", "x", "y"} <= a.keys()], "fields": out, "rules": []}
 
 
+ALL_MASK = {"rrn": True, "phone": True, "account": True}
 TRIAL_DOCS = 5      # 새로 등록한 양식은 처음 5건 자동 확정 안 함(SPEC-020)
 
 
@@ -86,9 +89,12 @@ def propose_form(doc):
             if box:
                 out["box"] = box
         fields.append(out)
-    values = [re.sub(r"\s", "", f["value"]) for f in doc["fields"] if len(re.sub(r"\s", "", f.get("value") or "")) >= 2]
+    # 값이 든 줄은 뺀다: 확정 값과 처음 읽은 값, 그 낱말 조각(두 줄에 걸친 주소 등), 숫자 4자리 이상, 개인정보 규칙에 걸리는 줄
+    raw = [v for f in doc["fields"] for v in (f.get("value"), f.get("read_value")) if v]
+    values = {re.sub(r"\s", "", x) for v in raw for x in [v, *v.split()] if len(re.sub(r"\s", "", x)) >= 2}
     words = [w for page in doc.get("page_words") or [] for w in page
-             if w.strip() and not any(v in re.sub(r"\s", "", w) for v in values)]
+             if w.strip() and not re.search(r"\d{4}", re.sub(r"[\s-]", "", w))
+             and not find_spans(w, ALL_MASK) and not any(v in re.sub(r"\s", "", w) for v in values)]
     return {"name": doc.get("doc_name") or "", "fields": fields, "words": words}
 
 

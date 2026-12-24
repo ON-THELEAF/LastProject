@@ -5,7 +5,6 @@
 src/redact-rules.ts 를 참고해 다시 썼다(코드를 옮기지 않음): 주민·외국인등록번호 앞 6자리 생년월일 검증과 성별 자리로 세기 정하기,
 '법인' 라벨이 있으면 주민번호로 보지 않기, 전화번호 가입자 번호가 모두 0이면 자리표시자로 보기.
 가린 사본은 pypdfium2(Apache-2.0)로 쪽을 그림으로 만들고 Pillow로 칠한 뒤 그림만 담은 PDF로 묶는다(PyMuPDF는 쓰지 않음)."""
-import datetime
 import re
 from pathlib import Path
 
@@ -13,43 +12,52 @@ DEFAULT_MASK = {"rrn": True, "phone": False, "account": False}    # SPEC-018 기
 DPI = 150           # 읽을 때 쪽 그림과 같은 해상도(글자 조각 좌표가 이 기준)
 PAD = 2             # 칠하는 상자를 앞뒤로 넓히는 px
 
-RRN_RE = re.compile(r"(?<!\d)(\d{2})(\d{2})(\d{2})(\s*[-–]?\s*)([1-8])(\d{6})(?!\d)")
-PHONE_RE = re.compile(r"(?<![\d-])(01[016789]|02|0[3-6][1-5]|070|050\d)([-.\s]?)(\d{3,4})\2(\d{4})(?![\d-])")
+SEP = r"[-–‐‑−－—~]"   # 하이픈 비슷한 글자(전각·유니코드 하이픈 포함)
+RRN_RE = re.compile(rf"(?<!\d)(\d{{6}})(\s*{SEP}?\s*)(\d{{7}})(?!\d)")
+PHONE_RE = re.compile(r"(?<!\d)(01[016789]|02|0[3-6][1-5]|070|050\d)(\)?[-.\s]?)(\d{3,4})([-.\s]?)(\d{4})(?!\d)")
 ACCOUNT_RE = re.compile(r"(?<![\d-])\d[\d\s-]{8,}\d(?![\d-])")
+ACCOUNT_BARE_RE = re.compile(r"(?<![\d-])\d{2,6}(?:-\d{2,7}){1,3}(?![\d-])")
+CORP_NEAR = 12      # 이 글자 수 안에 '법인' 라벨이 있어야 법인등록번호로 본다
 
 
-def _birth_ok(yy, mm, dd, sex):
-    century = 1900 if sex in "1256" else 2000
-    try:
-        born = datetime.date(century + int(yy), int(mm), int(dd))
-    except ValueError:
-        return False
-    return born <= datetime.date.today()
+def _corp_ok(digits):
+    """법인등록번호 검증 숫자(가중치 1,2 반복)."""
+    s = sum(int(d) * w for d, w in zip(digits[:12], (1, 2) * 6))
+    return (10 - s % 10) % 10 == int(digits[12])
 
 
 def _rrn_spans(text):
+    """6-7자리 숫자는 모두 주민·외국인등록번호로 보고 뒷자리를 가린다(생년월일 검증 안 함: OCR 한 글자 오독에도 새지 않게).
+    바로 앞에 '법인' 라벨이 있고 법인 검증 숫자가 맞을 때만 뺀다."""
     out = []
     for m in RRN_RE.finditer(text):
-        before = re.sub(r"\s", "", text[max(0, m.start() - 40):m.start()])
-        if "법인" in before and "주민" not in before:     # 법인등록번호(6-7)는 주민번호로 보지 않는다
+        near = re.sub(r"\s", "", text[max(0, m.start() - CORP_NEAR):m.start()])
+        if "법인" in near and _corp_ok(m[1] + m[3]):
             continue
-        if _birth_ok(m[1], m[2], m[3], m[5]):
-            out.append((m.start(5), m.end(6)))
+        out.append((m.start(3), m.end(3)))
     return out
 
 
 def _phone_spans(text):
-    return [(m.start(3), m.end(3)) for m in PHONE_RE.finditer(text) if set(m[3] + m[4]) != {"0"}]
+    return [(m.start(3), m.end(3)) for m in PHONE_RE.finditer(text) if set(m[3] + m[5]) != {"0"}]
+
+
+def _keep_last4(text, s, e):
+    digits = [i for i in range(s, e) if text[i].isdigit()]
+    return [(i, i + 1) for i in digits[:-4]]
 
 
 def _account_spans(text, context):
-    """계좌 라벨이 값 앞(같은 줄)이나 칸 이름에 있을 때만. 끝 4자리만 남긴다."""
+    """계좌 라벨(칸 이름·윗줄·같은 줄 앞)이 있으면 숫자 덩어리를, 라벨이 없어도 11~14자리 하이픈 숫자(전화번호 아님)는 계좌로 본다.
+    끝 4자리만 남긴다."""
     out = []
     for m in ACCOUNT_RE.finditer(text):
-        if "계좌" not in context + text[max(0, m.start() - 20):m.start()]:
-            continue
-        digits = [i for i in range(m.start(), m.end()) if text[i].isdigit()]
-        out += [(i, i + 1) for i in digits[:-4]]
+        if "계좌" in context + text[max(0, m.start() - 20):m.start()]:
+            out += _keep_last4(text, m.start(), m.end())
+    for m in ACCOUNT_BARE_RE.finditer(text):
+        n = sum(ch.isdigit() for ch in m[0])
+        if 11 <= n <= 14 and not PHONE_RE.fullmatch(m[0]) and not RRN_RE.fullmatch(m[0]):
+            out += _keep_last4(text, m.start(), m.end())
     return out
 
 
@@ -101,9 +109,11 @@ def _page_images(paths):
 
 
 def piece_rects(lines_list, routes, opts):
-    """쪽마다 칠할 상자 [(쪽, x0, y0, x1, y1)]. 글자 줄 안에서 규칙을 찾고, 조각 일부만 걸리면 글자 수 비율로 자른다."""
+    """쪽마다 칠할 상자 [(쪽, x0, y0, x1, y1)]. 글자 줄 안에서 규칙을 찾고(윗줄을 라벨 문맥으로), 조각 일부만 걸리면
+    글자 수 비율로 자르되 글자 폭 차이(하이픈은 숫자보다 좁음)에 대비해 양끝을 반 글자씩 넓힌다."""
     rects = []
     for pi, lines in enumerate(lines_list):
+        above = ""
         for L in lines or []:
             parts = L.get("parts") or [L]
             text, offs = "", []
@@ -112,24 +122,30 @@ def piece_rects(lines_list, routes, opts):
                     text += " "
                 offs.append(len(text))
                 text += p["text"]
-            for s, e in find_spans(text, opts):
+            spans = find_spans(text, opts, above)
+            above = text
+            for s, e in spans:
                 for p, o in zip(parts, offs):
                     a, b = max(s, o), min(e, o + len(p["text"]))
                     if a >= b:
                         continue
                     n, w = len(p["text"]), p["x1"] - p["x0"]
-                    rects.append((pi, p["x0"] + w * (a - o) / n - PAD, p["y0"] - PAD, p["x0"] + w * (b - o) / n + PAD, p["y1"] + PAD))
+                    cw = w / n
+                    rects.append((pi, max(p["x0"], p["x0"] + cw * (a - o - 0.5)) - PAD, p["y0"] - PAD,
+                                  min(p["x1"], p["x0"] + cw * (b - o + 0.5)) + PAD, p["y1"] + PAD))
     return rects
 
 
 def masked_copy(paths, out_path, opts, ocr):
-    """가린 사본(PDF, 그림만). 글자는 읽기와 같은 방법(PDF 안 글자 또는 OCR)으로 다시 얻는다. → 만든 파일 경로."""
+    """가린 사본(PDF, 그림만). 글자는 읽기와 같은 방법(PDF 안 글자 또는 OCR)으로 다시 얻는다.
+    → (만든 파일 경로, 칠한 곳 수). 0이면 화면이 "가릴 곳을 찾지 못했어요 — 사본을 직접 확인하세요"라고 알린다."""
     from PIL import ImageDraw
     import bridgedocs as bd
     _, lines_list, routes = bd.read_pages([str(p) for p in paths], ocr, deskew=False)
     images = _page_images(paths)
-    for pi, x0, y0, x1, y1 in piece_rects(lines_list, routes, opts):
+    rects = piece_rects(lines_list, routes, opts)
+    for pi, x0, y0, x1, y1 in rects:
         ImageDraw.Draw(images[pi]).rectangle([round(x0), round(y0), round(x1), round(y1)], fill="black")
     out_path = Path(out_path)
     images[0].save(out_path, "PDF", save_all=True, append_images=images[1:], resolution=DPI)
-    return out_path
+    return out_path, len(rects)

@@ -11,14 +11,21 @@ ALL = {"rrn": True, "phone": True, "account": True}
 @pytest.mark.parametrize("text,opts,want", [
     ("900101-1234567", DEFAULT_MASK, "900101-*******"),
     ("주민등록번호 900101 - 2234567 입니다", DEFAULT_MASK, "주민등록번호 900101 - ******* 입니다"),
-    ("901301-1234567", DEFAULT_MASK, "901301-1234567"),           # 13월: 생년월일이 아니라 주민번호 아님
+    ("901301-1234567", DEFAULT_MASK, "901301-*******"),           # 생년월일 검증은 하지 않음(OCR 한 글자 오독에도 가림)
+    ("대표 홍길동 901231－1234567", DEFAULT_MASK, "대표 홍길동 901231－*******"),   # 전각 하이픈
+    ("901231‑1234567", DEFAULT_MASK, "901231‑*******"),
+    ("법인명 ㈜가나다 대표 홍길동 901231-1234567", DEFAULT_MASK, "법인명 ㈜가나다 대표 홍길동 901231-*******"),   # 먼 '법인'은 무시
     ("법인등록번호 110111-0005078", DEFAULT_MASK, "법인등록번호 110111-0005078"),   # 법인 라벨: 주민번호로 보지 않음
     ("010-1234-5678", DEFAULT_MASK, "010-1234-5678"),             # 전화는 기본 꺼짐
     ("010-1234-5678", ALL, "010-****-5678"),
     ("02 321 4567", ALL, "02 *** 4567"),
     ("010-0000-0000", ALL, "010-0000-0000"),                     # 자리표시자
     ("계좌번호 110-234-567890", ALL, "계좌번호 ***-***-**7890"),
-    ("110-234-567890", ALL, "110-234-567890"),                   # 계좌 라벨 없으면 숫자 모양만으로 가리지 않음
+    ("110-234-567890", ALL, "***-***-**7890"),                   # 라벨 없어도 11~14자리 하이픈 숫자는 계좌로 봄
+    ("123-45-67890", ALL, "123-45-67890"),                       # 사업자등록번호(10자리)는 아님
+    ("010-1234 5678", ALL, "010-**** 5678"),                     # 섞인 구분자
+    ("(02) 1234-5678", ALL, "(02) ****-5678"),
+    ("Tel-010-1234-5678", ALL, "Tel-010-****-5678"),
 ])
 def test_mask_text(text, opts, want):
     assert mask_text(text, opts)[0] == want
@@ -61,7 +68,8 @@ def test_masked_copy_has_no_text_layer_metadata_and_keeps_original(tmp_path):
     from Fuc.redact.redact import masked_copy
     src = _src(tmp_path)
     before = hashlib.sha256(src.read_bytes()).hexdigest()
-    out = masked_copy([src], tmp_path / "masked.pdf", ALL, ocr=None)
+    out, n = masked_copy([src], tmp_path / "masked.pdf", ALL, ocr=None)
+    assert n >= 2                                                           # 가린 곳 수를 돌려준다(0이면 화면이 경고)
     assert hashlib.sha256(src.read_bytes()).hexdigest() == before          # 원본은 그대로
     pdf = pdfium.PdfDocument(out)
     assert all(pdf[i].get_textpage().count_chars() == 0 for i in range(len(pdf)))   # 글자 층 없음
@@ -82,9 +90,27 @@ def test_masked_copy_hides_values_in_image(tmp_path, ocr):
     import pypdfium2 as pdfium
     import bridgedocs as bd
     from Fuc.redact.redact import masked_copy
-    out = masked_copy([_src(tmp_path)], tmp_path / "masked.pdf", ALL, ocr=None)
+    out, _ = masked_copy([_src(tmp_path)], tmp_path / "masked.pdf", ALL, ocr=None)
     img = pdfium.PdfDocument(out)[0].render(scale=150 / 72).to_pil()
     img.save(tmp_path / "m.png")
     text = " ".join(i["text"] for i in bd.ocr_items(ocr, tmp_path / "m.png")).replace(" ", "")
     assert "홍길동" in text and "90010" in text     # 가리지 않는 것은 남는다(글자 수 비율로 자르므로 이웃 글자 하나는 같이 가려질 수 있음)
     assert "1234567" not in text and "5678" in text and "-1234-" not in text
+
+
+def test_label_field_masks_all_13_digits_and_corp_label_needs_checksum():
+    assert mask_value({"label": "주민등록번호", "value": "9013011234567"}, DEFAULT_MASK) == "901301*******"
+    assert mask_value({"label": "법인등록번호", "value": "110111-0005078"}, DEFAULT_MASK) == "110111-0005078"   # 검증 숫자 맞음
+    assert mask_value({"label": "법인등록번호", "value": "901231-1234567"}, DEFAULT_MASK) == "901231-*******"   # 맞지 않으면 가림
+
+
+def test_piece_rects_uses_line_above_as_label_and_widens_cut():
+    from Fuc.redact.redact import piece_rects
+    P = lambda t, x0, x1, y: {"text": t, "x0": x0, "y0": y, "x1": x1, "y1": y + 20}
+    lines = [[{"text": "계좌번호", "parts": [P("계좌번호", 0, 80, 0)]},
+              {"text": "110-234-56789", "parts": [P("110-234-56789", 0, 130, 30)]},
+              {"text": "901231-1234567", "parts": [P("901231-1234567", 0, 140, 60)]}]]
+    rects = piece_rects(lines, ["ocr"], ALL)
+    assert any(r[2] == 30 - 2 for r in rects)                                  # 윗줄 라벨로 계좌도 가림
+    rrn = [r for r in rects if r[2] == 60 - 2]
+    assert rrn and rrn[0][1] <= 70 - 5                                         # 뒷자리 시작(7번째 글자)보다 반 글자 넘게 왼쪽부터

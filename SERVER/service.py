@@ -8,6 +8,7 @@
 
 오류는 화면에 그대로 보여 줄 수 있는 한국어 문구의 ValueError로 알린다.
 """
+import logging
 import threading
 import zipfile
 from pathlib import Path
@@ -23,6 +24,8 @@ from DB import storage  # noqa: E402
 from Fuc.export import export  # noqa: E402
 from worker import Engine, ReadJob  # noqa: E402
 
+
+log = logging.getLogger(__name__)
 
 class DesktopService:
     def __init__(self, models_dir: Path | None = None, engine=None, process=None):
@@ -208,9 +211,13 @@ class DesktopService:
         """내보낸 문서 중 시험 기간 양식(SPEC-020) 문서를 한 번씩 센다. 고친 칸(처음 읽은 값과 다름)이 있으면 다시 5건부터."""
         trial = {k for k, v in bd.custom_forms().items() if v.get("trial_left")}
         for d in docs:
-            if d.get("doc_name") in trial and not d.get("trial_counted"):
+            if d.get("doc_name") in trial and not d.get("trial_counted") and not d.get("new_type"):   # 양식을 만든 문서는 세지 않음
                 edited = any(f.get("read_value", f["value"]) != f["value"] for f in d["fields"])
-                bd.count_trial(d["doc_name"], edited)
+                try:
+                    bd.count_trial(d["doc_name"], edited)
+                except (OSError, ValueError) as err:    # 파일은 이미 내보냈다: 세지 못한 것만 남기고 넘어간다
+                    log.warning("새 양식 시험 기간을 세지 못함 %s: %s", d["doc_name"], err)
+                    continue
                 d["trial_counted"] = True       # 같은 문서를 다시 내보내도 한 번만(결과 JSON에도 남김)
                 if d.get("json_path"):
                     cls.save_doc(d)

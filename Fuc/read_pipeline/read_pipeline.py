@@ -357,7 +357,8 @@ def ocr_candidate_check(sp, r, pieces, second):
     alt = next((v for v in alternatives(pieces) if second and same_value(sp, v, second)), None)
     if alt and not same_value(sp, r["value"], second):
         cands = [alt] + [c for c in r.get("candidates", []) if c != alt]
-        return {**r, "status": "review", "reason": R_OCR_QWEN, "candidates": cands or [alt]}
+        reason = r["reason"] if r["status"] == "review" and r["reason"] else R_OCR_QWEN     # 앞선 사유(형식 등)는 둔다
+        return {**r, "status": "review", "reason": reason, "candidates": cands}
     if gaps and min(gaps) < OCR_GAP_MIN:
         return flag_review(r, R_OCR_GAP)
     return r

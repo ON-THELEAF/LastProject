@@ -112,7 +112,7 @@ svc = DesktopService(models)
 - 이어 붙이기에서 여러 형식을 고르면, 형식마다 같은 이름의 기존 파일이 모두 있어야 해요(없으면 "이어 붙일 파일이 없어요"). 내보낸 파일 내용은 `read_rows(path)`로 읽어요.
 - **JSON은 내보내지 않아요.** JSON을 원하는 사용자에게는 `json_folders(docs)`가 돌려주는 폴더를 알려 주세요. `"json"`을 넘기면 그 폴더를 적은 `ValueError`가 와요.
 - `mask`: 개인정보 가리기 `{"rrn": 주민·외국인등록번호 뒷자리, "phone": 전화 가운데, "account": 계좌(끝 4자리만 남김)}`. 안 넘기면 `{"rrn": True, "phone": False, "account": False}`. 값 열과 처음 읽은 값 열을 같이 가려요. 확인 화면 값과 결과 JSON은 그대로예요(FEAT-040, 화면 옵션은 2-B).
-- 가린 사본: `from Fuc.redact.redact import masked_copy; masked_copy([원본 경로…], 저장할 PDF 경로, mask, ocr)` → 글자 층·메타데이터 없는 그림 PDF. 원본은 바꾸지 않아요.
+- 가린 사본: `from Fuc.redact.redact import masked_copy; masked_copy([원본 경로…], 저장할 PDF 경로, mask, ocr)` → `(PDF 경로, 칠한 곳 수)`. 글자 층·메타데이터 없는 그림 PDF이고 원본은 바꾸지 않아요. 칠한 곳이 0이면 "가릴 곳을 찾지 못했어요 — 사본을 직접 확인하세요"를 보여 주세요.
 - 확인 필요 칸이 남아 있으면 `ValueError("남은 확인 N칸 …")`를 내요. 화면은 먼저 "남은 확인 N칸이 있어요. 그래도 내보낼까요?"라고 묻고, 사용자가 승인하면 `force=True`로 불러요.
 
 ## 4. 문서 관리 (워드 양식, 모델 필요 없음)

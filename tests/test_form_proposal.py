@@ -79,3 +79,24 @@ def test_service_save_with_proposal_starts_trial(store):
                          boxes={f["label"]: f["box"] for f in p["fields"] if "box" in f}, words=p["words"], trial=True)
     fm = bd.custom_forms()["임대차 확인서"]
     assert fm["trial_left"] == 5 and fm["fields"]["성명"]["box"]["x0"] == 0.1 and "김하늘" not in " ".join(fm["words"])
+
+
+def test_propose_form_words_drop_split_values_and_numbers():
+    from DB.forms import propose_form
+    doc = {**DOC, "page_words": [["임대차 확인서", "주소 서울시 중구", "세종대로 110", "연락처 010-9876-5432", "확인자 박서준", "위와 같이 확인합니다"]],
+           "fields": [{**DOC["fields"][1], "value": "서울시 중구 세종대로 110"}, {**DOC["fields"][0], "value": "김하늘", "read_value": "박서준"}]}
+    assert propose_form(doc)["words"] == ["임대차 확인서", "위와 같이 확인합니다"]
+
+
+def test_export_does_not_count_source_doc_and_survives_broken_store(store, tmp_path):
+    from DB import storage
+    from service import DesktopService
+    storage.save_custom_type("임대차 확인서", ["성명"], words=["임대차 확인서"], trial=True)
+    svc = DesktopService.__new__(DesktopService)
+    src = {"source": ["a.pdf"], "doc_name": "임대차 확인서", "new_type": True, "fields": [
+        {"label": "성명", "kind": "name", "value": "김하늘", "status": "confirmed", "reason": "", "page": 1}]}
+    svc.export([src], ["csv"], tmp_path / "o")
+    assert storage.custom_forms()["임대차 확인서"]["trial_left"] == 5      # 양식을 만든 문서는 세지 않음
+    store.write_text("{깨짐", encoding="utf-8")
+    doc = {**src, "new_type": False}
+    assert svc.export([doc], ["csv"], tmp_path / "o2")                  # 셀 수 없어도 내보내기는 성공

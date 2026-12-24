@@ -5,6 +5,7 @@ src/ocr/ctc-beam.ts 를 파이썬으로 옮긴 것이다(빔 폭·시점별 펼�
 바꾼 것: 입력은 numpy (T, C) 배열, 사전은 PaddleX CTCLabelDecode.character(0번 = blank)를 그대로 쓴다.
 후보는 직원이 고를 보기로만 쓰고 값을 자동으로 바꾸지 않는다."""
 import math
+import threading
 
 import numpy as np
 
@@ -12,6 +13,7 @@ BEAM_WIDTH = 32          # 남기는 접두 수(후보 상한 5의 여섯 배 �
 FRAME_TOP_K = 8          # 시점마다 펼치는 글자 수(blank 제외, 확률 높은 순)
 MIN_SYMBOL_PROB = 1e-4   # 이보다 낮은 글자는 펼치지 않는다
 N_CANDIDATES = 5
+_HOOK = threading.Lock()   # 인식 모델 후처리를 잠깐 바꾸므로 동시에 한 곳만
 NEG = -math.inf
 
 
@@ -103,9 +105,12 @@ def line_candidates(ocr, crops):
         got.extend(np.asarray(pred[0]))
         return post(pred, **kw)
 
-    rec.post_op = hook
-    try:
-        list(rec.predict([np.asarray(c.convert("RGB"))[:, :, ::-1] for c in crops]))     # PaddleX는 BGR
-    finally:
-        rec.post_op = post
+    with _HOOK:
+        rec.post_op = hook
+        try:
+            list(rec.predict([np.asarray(c.convert("RGB"))[:, :, ::-1] for c in crops]))     # PaddleX는 BGR
+        finally:
+            rec.post_op = post
+    if len(got) != len(crops):      # 조각과 확률 배열이 1:1이 아니면 후보를 쓰지 않는다(엉뚱한 조각의 후보가 붙지 않게)
+        return []
     return [ctc_candidates(p, post.character) for p in got]

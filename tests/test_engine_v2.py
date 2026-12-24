@@ -232,3 +232,48 @@ def test_edge_overs_px_and_ratio(monkeypatch):
     assert br.edge_hit(1.5, 0.05) is False and br.edge_hit(2.5, 0.05) is True      # 옛 2px
     monkeypatch.setenv("BD_EDGE", "ratio")
     assert br.edge_hit(2.5, 0.05) is False and br.edge_hit(1.0, 0.1) is True       # 글자 높이 대비
+
+
+def test_value_from_ids_rejects_other_page_ids():
+    from Fuc.read_pipeline.engine_v2 import pieces_of, value_from_ids
+    ps = pieces_of(page_lines() + page_lines(), ["ocr", "ocr"])
+    assert value_from_ids([["2-2", "김하늘"]], ps, page=0)["problem"].startswith("번호 검사 실패")
+    assert value_from_ids([["1-2", "김하늘"]], ps, page=0)["value"] == "김하늘"
+
+
+def test_line_candidates_mismatch_returns_empty(monkeypatch):
+    import numpy as np
+    from PIL import Image
+    from Fuc.path_a_ocr import ctc_beam
+
+    class Post:
+        character = ["blank", "가"]
+        def __call__(self, pred, **kw):
+            return []
+
+    class Rec:
+        post_op = Post()
+        def predict(self, imgs):
+            self.post_op((np.full((1, 2, 2), 0.5),))     # 조각 2개를 넣었는데 확률 배열은 1개
+            return []
+
+    class Ocr:
+        class paddlex_pipeline:
+            class _pipeline:
+                text_rec_model = Rec()
+    crops = [Image.new("RGB", (8, 8)), Image.new("RGB", (8, 8))]
+    assert ctc_beam.line_candidates(Ocr, crops) == []
+    assert isinstance(Ocr.paddlex_pipeline._pipeline.text_rec_model.post_op, Post)      # 원래대로 돌려놓음
+
+
+def test_ocr_candidate_keeps_earlier_reason():
+    from Fuc.read_pipeline.read_pipeline import ocr_candidate_check
+    pieces = [[("제주시", 0.99)], [("연북로", 0.6), ("연복로", 0.35)], [("12", 0.99)]]
+    r0 = {**BASE, "status": "review", "reason": "번호 형식이 맞지 않음 — 확인하세요", "checks": {"second": False, "page": True}}
+    r = ocr_candidate_check(SPEC_ADDR, r0, pieces, "제주시 연복로 12")
+    assert r["reason"].startswith("번호 형식") and r["candidates"][0] == "제주시 연복로 12"
+
+
+def test_field_named_hangmok_kept():
+    from Fuc.read_pipeline.engine_v2 import parse_ids_answer
+    assert parse_ids_answer("항목: [1-2] 김하늘", ["항목"]) == {"항목": [["1-2", "김하늘"]]}

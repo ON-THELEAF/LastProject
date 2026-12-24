@@ -64,7 +64,7 @@ def parse_ids_answer(ans, keys=None):
     """답('항목: [번호] 부분' 줄들) → {항목: [[번호, 부분], …] | None(값 없음) | 'bad'(모양이 틀림)}. keys를 주면 그 항목만."""
     out = {}
     for line in (ans or "").splitlines():
-        m = LINE_RE.match(re.sub(r"^\s*항목\s*[:：]\s*", "", line))     # 설명의 '항목:'을 그대로 따라 쓰는 답
+        m = LINE_RE.match(re.sub(r"^\s*항목\s*[:：]\s*(?=[^:：\[]+[:：])", "", line))     # 설명의 '항목:'을 따라 쓴 답(칸 이름이 '항목'이면 둠)
         if not m:
             continue
         k, rest = m[1].strip().strip('"'), m[2].strip()
@@ -95,13 +95,14 @@ def _find_spaced(piece, part):
     return hits
 
 
-def value_from_ids(answer, pieces):
-    """[[번호, 부분], …] → {"value", "ids", "problem", "ambiguous"}. 값은 조각의 원래 글자를 띄어쓰기 하나로 잇는다."""
+def value_from_ids(answer, pieces, page=None):
+    """[[번호, 부분], …] → {"value", "ids", "problem", "ambiguous"}. 값은 조각의 원래 글자를 띄어쓰기 하나로 잇는다.
+    page: Qwen에게 보여 준 쪽(0부터). 다른 쪽 번호는 번호 검사 실패."""
     if answer is None:
         return {"value": "", "ids": [], "problem": "", "ambiguous": False}
     if answer == "bad":
         return {"value": "", "ids": [], "problem": R_IDS, "ambiguous": False}
-    by_id = {p["id"]: p for p in pieces}
+    by_id = {p["id"]: p for p in pieces if page is None or p["page"] == page}
     ids = [a[0] for a in answer]
     if len(set(ids)) != len(ids) or any(i not in by_id for i in ids):
         return {"value": "", "ids": ids, "problem": R_IDS, "ambiguous": False}
@@ -204,7 +205,7 @@ def read_fields_v2(fm, model, proc, ocr, pages, lines_list, routes, check):
             row = _row(key, sp, flag_review(r, R_ALIGN) if failed else r, pi, page_box, "A", lines_list[pi])
             out.append({**row, "source_of_box": "상자", "glyph_ids": ids_in_box(pieces, pi, page_box)})
         else:
-            got = value_from_ids(answers.get(key), pieces)
+            got = value_from_ids(answers.get(key), pieces, page=0)
             out.append(ai_row(key, sp, got, pieces, 0, model, proc, pages, ocr, check))
     return out
 
@@ -222,7 +223,7 @@ def read_unknown_v2(name, model, proc, ocr, pages, lines_list, routes, check):
             if k not in picked and len(picked) < 15 and re.search(r"[가-힣A-Za-z]", k):
                 picked[k], page_of[k] = v, pi
     fm = custom_form(name, list(picked))
-    return fm, [ai_row(k, fm["fields"][k], value_from_ids(v, pieces), pieces, page_of[k], model, proc, pages, ocr, check)
+    return fm, [ai_row(k, fm["fields"][k], value_from_ids(v, pieces, page=page_of[k]), pieces, page_of[k], model, proc, pages, ocr, check)
                 for k, v in picked.items()]
 
 
