@@ -2,6 +2,8 @@
 이 테스트들은 기존 동작을 적은 것이라 처음부터 통과한다(새 동작 테스트는 test_bundle1_*.py)."""
 from pathlib import Path
 
+import pytest
+
 import bridgedocs as bd
 from Fuc.export import export
 from conftest import make_docx, make_pdf
@@ -16,16 +18,12 @@ def test_pdf_text_layer_reads_korean_lines(tmp_path, cert_lines):
     assert "김하늘" in text and "한빛직업능력개발원장" in text
 
 
-def test_docx_lines_keep_paragraph_order(tmp_path, cert_lines):
-    lines = bd.docx_lines(make_docx(cert_lines, tmp_path / "c.docx"))
-    assert [L["text"] for L in lines] == cert_lines
-
-
 def test_read_pages_routes_by_file_type(tmp_path, cert_lines):
     pdf = make_pdf(cert_lines, tmp_path / "c.pdf")
     docx = make_docx(cert_lines, tmp_path / "c.docx")
     assert bd.read_pages([pdf], ocr=None)[2] == ["pdf_text"]     # 글자가 있는 PDF는 OCR을 부르지 않는다
-    assert bd.read_pages([docx], ocr=None)[2] == ["docx"]
+    with pytest.raises(ValueError, match="Word에서 PDF로 저장"):     # DOCX는 읽지 않는다(결정 53)
+        bd.read_pages([docx], ocr=None)
 
 
 def test_group_documents_bundles_page_numbered_images():
@@ -65,3 +63,11 @@ def test_xlsx_round_trip(tmp_path):
     rows = [["항목", "값"], ["금액", "320,000,000"]]
     export.write_xlsx(rows, tmp_path / "x.xlsx")
     assert bd.read_table(tmp_path / "x.xlsx") == rows
+
+
+def test_service_rejects_docx_with_pdf_hint(tmp_path, cert_lines):
+    """문서 읽기는 DOCX를 받지 않고 'Word에서 PDF로 저장' 안내와 함께 제외한다(결정 53)."""
+    from service import DesktopService
+    docx = make_docx(cert_lines, tmp_path / "c.docx")
+    ok, bad = DesktopService._split([docx])
+    assert ok == [] and bad == [(docx, bd.DOCX_REJECT)] and ".docx" not in bd.SUPPORTED

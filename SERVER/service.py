@@ -84,6 +84,8 @@ class DesktopService:
         for f in map(Path, files):
             if not f.exists():
                 bad.append((f, "파일이 없음"))
+            elif f.suffix.lower() == ".docx":
+                bad.append((f, bd.DOCX_REJECT))
             elif f.suffix.lower() not in bd.SUPPORTED:
                 bad.append((f, f"지원하지 않는 파일 (지원: {', '.join(bd.SUPPORTED)})"))
             else:

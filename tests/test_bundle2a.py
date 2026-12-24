@@ -89,43 +89,38 @@ def L(lines):
 
 
 def test_auto_only_when_both_checks_pass(cert_lines):
-    r = decide(NAME, "김하늘", "김하늘", L(cert_lines), path="A", is_docx=False)
+    r = decide(NAME, "김하늘", "김하늘", L(cert_lines), path="A")
     assert r["status"] == "auto" and r["checks"] == {"second": True, "page": True} and r["value"] == "김하늘"
 
 
 def test_second_read_mismatch_is_review(cert_lines):
-    r = decide(NAME, "김하늘", "김하놀", L(cert_lines), path="A", is_docx=False)
+    r = decide(NAME, "김하늘", "김하놀", L(cert_lines), path="A")
     assert r["status"] == "review" and "두 번째 판독" in r["reason"] and set(r["candidates"]) == {"김하늘", "김하놀"}
     assert r["checks"] == {"second": False, "page": True}
 
 
 def test_value_not_on_page_is_review(cert_lines):
-    r = decide(NAME, "박서준", "박서준", L(cert_lines), path="A", is_docx=False)
+    r = decide(NAME, "박서준", "박서준", L(cert_lines), path="A")
     assert r["status"] == "review" and r["checks"]["page"] is False and "페이지" in r["reason"]
 
 
-def test_docx_needs_only_page_check(cert_lines):
-    r = decide(NAME, "김하늘", None, L(cert_lines), path="A", is_docx=True)
-    assert r["status"] == "auto" and r["checks"] == {"second": None, "page": True}
-
-
 def test_b_path_is_always_review_but_checked(cert_lines):
-    r = decide(NAME, "김하늘", "김하늘", L(cert_lines), path="B", is_docx=False)
+    r = decide(NAME, "김하늘", "김하늘", L(cert_lines), path="B")
     assert r["status"] == "review" and r["checks"] == {"second": True, "page": True}
 
 
 def test_second_read_failure_is_review(cert_lines):
-    r = decide(NAME, "김하늘", None, L(cert_lines), path="A", is_docx=False, second_failed=True)
+    r = decide(NAME, "김하늘", None, L(cert_lines), path="A", second_failed=True)
     assert r["status"] == "review" and r["reason"] == "두 번째 판독 실패 — 확인하세요"
 
 
 def test_empty_first_value_is_review(cert_lines):
-    assert decide(NAME, "", "", L(cert_lines), path="A", is_docx=False)["status"] == "review"
+    assert decide(NAME, "", "", L(cert_lines), path="A")["status"] == "review"
 
 
 def test_issuer_title_dropped_still_auto(cert_lines):
     issuer = {"label": "발급기관", "kind": "person"}
-    r = decide(issuer, "한빛직업능력개발원장", "한빛직업능력개발원장", L(cert_lines), path="A", is_docx=False)
+    r = decide(issuer, "한빛직업능력개발원장", "한빛직업능력개발원장", L(cert_lines), path="A")
     assert r["status"] == "auto" and r["value"] == "한빛직업능력개발원"
 
 
@@ -169,7 +164,7 @@ class Calls:
                 return "수료증"
             return f
         monkeypatch.setattr(rp, "read_box_info", read_box_info)
-        for n in ("ask", "ask_text", "zoom_raw", "joint_answers"):
+        for n in ("ask", "zoom_raw", "joint_answers"):
             monkeypatch.setattr(rp, n, qwen(n))
 
     def qwen_calls(self):
@@ -427,5 +422,5 @@ def test_address_ignores_space_and_comma(label, first, second, same):
 
 def test_address_value_kept_as_read():
     r = decide({"label": "주소", "kind": "text"}, "중구 세종대로 110, 3층", "중구 세종대로110 3층",
-               L(["주소 중구 세종대로 110, 3층"]), path="A", is_docx=False)
+               L(["주소 중구 세종대로 110, 3층"]), path="A")
     assert r["status"] == "auto" and r["value"] == "중구 세종대로 110, 3층"

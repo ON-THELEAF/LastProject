@@ -27,7 +27,7 @@ def test_title_rule_only_for_issuer_fields():
 
 def test_issuer_without_title_still_matches_page_text():
     lines = [{"text": "한빛직업능력개발원장", "x0": 0, "x1": 300, "y0": 0, "y1": 20, "cy": 10, "parts": []}]
-    r = bd.decide(ISSUER, "한빛직업능력개발원", "한빛직업능력개발원", lines, path="A", is_docx=False)   # 2-A: check_field 대신 판정 한 곳
+    r = bd.decide(ISSUER, "한빛직업능력개발원", "한빛직업능력개발원", lines, path="A")   # 2-A: check_field 대신 판정 한 곳
     assert r["checks"]["page"] and r["status"] == "auto", r["reason"]
 
 

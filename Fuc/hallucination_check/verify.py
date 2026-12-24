@@ -1,5 +1,4 @@
 """자동 확정 판정 한 곳(FEAT-022). 조건은 두 가지뿐: ① 두 번째 판독이 첫 값과 같음 ② 값이 페이지 글자에 있음.
-- DOCX: 쪽 이미지가 없어 두 번째 판독을 못 하므로 ②만 본다.
 - B경로(칸 상자 없음·처음 보는 양식): 두 검사를 다 하되 상태는 늘 확인 필요."""
 import re
 import unicodedata
@@ -67,21 +66,18 @@ def same_value(spec, a, b):
     return x == y
 
 
-def decide(spec, first, second, lines, *, path, is_docx, second_failed=False):
+def decide(spec, first, second, lines, *, path, second_failed=False):
     """칸 하나의 판정 -> {value, status('auto'|'review'), reason, checks{second, page}, candidates}."""
     kind = spec["kind"]
     value = clean(kind, first or "", spec)
     empty = value.strip() in ("", "없음")
     page = not empty and bool(occurrences(kind, value, lines or []))
-    if is_docx:
-        sec = None
-    else:
-        sec = False if second_failed or second is None or empty else same_value(spec, first, second)
+    sec = False if second_failed or second is None or empty else same_value(spec, first, second)
     if empty:
         reason = R_EMPTY
     elif id_format_bad(spec, value):
         reason = R_FORMAT
-    elif second_failed or (not is_docx and second is None):
+    elif second_failed or second is None:
         reason = R_FAILED
     elif sec is False:
         reason = R_SECOND

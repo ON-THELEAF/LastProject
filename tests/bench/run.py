@@ -25,7 +25,7 @@ truth, _ = make_docs.write_all(OUT)
 os.environ["BD_CUSTOM"] = str(OUT / "forms.json")      # 등록 양식 = 수료증·매매계약서(칸 상자 있음)
 import bridgedocs as bd  # noqa: E402
 
-FMTS = (".pdf", "_scan.png", ".docx")
+FMTS = (".pdf", "_scan.png")   # DOCX는 읽기에서 뺐다(결정 53)
 model, proc = bd.load("Qwen/Qwen3-VL-4B-Instruct", "bfloat16")
 ocr = bd.make_ocr()
 bd.process_document([OUT / "cert1.pdf"], model, proc, ocr)       # 준비 운동(첫 호출 지연은 빼고 잰다)

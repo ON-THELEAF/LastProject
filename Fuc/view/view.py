@@ -22,8 +22,6 @@ def page_images(doc, width=900):
     if not files or not all(Path(p).exists() for p in files):
         return []
     out = []
-    if doc.get("route") == ["docx"]:
-        return []
     routes = doc.get("route") or []
     for i, pg in enumerate(load_pages(files)):
         if doc.get("deskew") and (routes[i] if i < len(routes) else "ocr") == "ocr":     # PDF 안 글자로 읽은 쪽은 보정하지 않았다
