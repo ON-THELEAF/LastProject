@@ -329,6 +329,9 @@ def read_a_field(sp, model, proc, ocr, img, lines, check):
     r = decide(sp, first, second, lines, path="A", second_failed=failed)
     if not failed and a.get("cands") is not None:
         r = ocr_candidate_check(sp, r, a["cands"], second)
+    # 측정용 기록(값·상태에는 쓰지 않음): 가장자리 기준 비교(결정 61), 조각별 OCR 후보(FEAT-039 순위 표)
+    r = {**r, "checks": {**r["checks"], "edge_over": a.get("edge_over"), "glyph_h": a.get("glyph_h"),
+                         "ocr_cands": [[t for t, _ in c] for c in a["cands"]] if a.get("cands") else None}}
     if warn == R_PRINTED:       # 값이 서식 인쇄 글자뿐: 빈 값 사유 대신 이 사유로
         return {**r, "status": "review", "reason": R_PRINTED}
     return flag_review(r, warn)

@@ -215,3 +215,13 @@ def test_old_engine_rows_also_have_source_of_box(tmp_path, monkeypatch, cert_lin
     Calls(monkeypatch, {.1: "김하늘"}, joint={"과정명": {"ans": "데이터 분석 실무 과정", "ans2": "데이터 분석 실무 과정"}}, zoom={.1: "김하늘"})
     f = by_label(run(tmp_path, cert_lines))
     assert (f["성명"]["source_of_box"], f["과정명"]["source_of_box"]) == ("상자", "AI")
+
+
+def test_edge_overs_px_and_ratio(monkeypatch):
+    from Fuc.path_a_ocr import box_read as br
+    item = {"x0": 95, "x1": 130, "y0": 10, "y1": 40, "cx": 112, "cy": 25}   # 왼쪽 선(100)을 5px 넘음, 높이 30
+    px, ratio = br.edge_overs([item], [item], (100, 0, 300, 60))
+    assert px == 5 and ratio == pytest.approx(5 / 30)
+    assert br.edge_hit(1.5, 0.05) is False and br.edge_hit(2.5, 0.05) is True      # 옛 2px
+    monkeypatch.setenv("BD_EDGE", "ratio")
+    assert br.edge_hit(2.5, 0.05) is False and br.edge_hit(1.0, 0.1) is True       # 글자 높이 대비
