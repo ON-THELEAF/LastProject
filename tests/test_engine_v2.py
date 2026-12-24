@@ -130,3 +130,88 @@ def test_merge_candidates_drops_label_marks():
     from Fuc.path_a_ocr.ctc_beam import merge_candidates
     m = merge_candidates([(":김하늘", 0.57), ("김하늘", 0.27), (": 김하늘", 0.12), ("김하놀", 0.02)], " :：·|")
     assert m[0][0] == "김하늘" and m[0][1] == pytest.approx(0.96) and m[1][0] == "김하놀"
+
+
+# ── 새 방식(결정 50·51·60): 글자 조각 번호 + "번호, 잘라 낼 부분" 답 + 번호 검사 ──
+def page_lines():
+    """lines_xy 모양의 쪽 글자 줄 2개(조각 4개)."""
+    P = lambda t, x: {"text": t, "x0": x, "y0": 0, "x1": x + 50, "y1": 10, "score": 0.99}
+    return [[{"text": "성명 김하늘", "parts": [P("성명", 0), P("김하늘", 60)]},
+             {"text": "주소 서울시 중구 세종대로 110", "parts": [P("주소", 0), P("서울시 중구 세종대로 110", 60)]}]]
+
+
+def test_pieces_numbered_in_reading_order():
+    from Fuc.read_pipeline.engine_v2 import pieces_of
+    ps = pieces_of(page_lines(), ["ocr"])
+    assert [(p["id"], p["text"], p["source"]) for p in ps] == [
+        ("1-1", "성명", "ocr"), ("1-2", "김하늘", "ocr"), ("1-3", "주소", "ocr"), ("1-4", "서울시 중구 세종대로 110", "ocr")]
+
+
+def test_numbered_list_one_line_per_text_line():
+    from Fuc.read_pipeline.engine_v2 import numbered_list, pieces_of
+    assert numbered_list(pieces_of(page_lines(), ["pdf_text"]), 0) == "[1-1] 성명  [1-2] 김하늘\n[1-3] 주소  [1-4] 서울시 중구 세종대로 110"
+
+
+@pytest.mark.parametrize("answer,value,problem", [
+    ([["1-2", "김하늘"]], "김하늘", ""),
+    ([["1-4", "세종대로110"]], "세종대로 110", ""),             # 띄어쓰기 차이만 허용, 값은 조각의 원래 글자
+    ([["1-4", "서울시 중구"], ["1-4", "세종대로 110"]], None, "번호 검사 실패"),   # 같은 번호 두 번
+    ([["1-4", "세종대로 11O"]], None, "번호 검사 실패"),          # 비슷한 글자 맞추기는 하지 않는다
+    ([["1-9", "김하늘"]], None, "번호 검사 실패"),                # 없는 번호
+    ([["1-4", "세종대로"], ["1-2", "김하늘"]], None, "번호 검사 실패"),   # 읽기 순서와 거꾸로
+    ([["1-2", "하늘"]], "하늘", ""),
+    (None, "", ""),                                             # 못 찾음
+])
+def test_value_from_ids(answer, value, problem):
+    from Fuc.read_pipeline.engine_v2 import pieces_of, value_from_ids
+    r = value_from_ids(answer, pieces_of(page_lines(), ["ocr"]))
+    assert r["problem"].startswith(problem) and (value is None or r["value"] == value)
+
+
+def test_value_from_ids_ambiguous_repeat_is_review():
+    from Fuc.read_pipeline.engine_v2 import pieces_of, value_from_ids
+    P = {"text": "1 1", "x0": 0, "y0": 0, "x1": 9, "y1": 9, "score": 1}
+    ps = pieces_of([[{"text": "1 1", "parts": [P]}]], ["ocr"])
+    r = value_from_ids([["1-1", "1"]], ps)
+    assert r["problem"] and "자리" in r["problem"] and r["ambiguous"]
+
+
+def test_parse_ids_answer():
+    from Fuc.read_pipeline.engine_v2 import parse_ids_answer
+    ans = '```json\n{"성명": [["1-2", "김하늘"]], "주소": null, "기타": [["1-3"]]}\n```'
+    got = parse_ids_answer(ans, ["성명", "주소", "기타"])
+    assert got == {"성명": [["1-2", "김하늘"]], "주소": None, "기타": "bad"}
+
+
+def test_new_engine_flow_box_auto_ai_review(tmp_path, monkeypatch, cert_lines):
+    """BD_ENGINE=new: 상자 칸은 옛 A경로 그대로(자동 확정 가능), 상자 없는 칸은 Qwen이 고른 조각 글자로 값을 만들고 늘 확인 필요."""
+    import re
+    from test_bundle2a import BOX, Calls, by_label, register, run
+    from Fuc.read_pipeline import engine_v2
+    monkeypatch.setenv("BD_ENGINE", "new")
+    register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": BOX}, {"label": "과정명", "kind": "text"}])
+    Calls(monkeypatch, {.1: "김하늘"}, zoom={.1: "김하늘"})
+    asked = []
+
+    def fake_ask(model, proc, img, prompt, max_new=64):
+        asked.append(prompt)
+        pid = re.search(r"\[(\d+-\d+)\] [^\[\n]*데이터 분석", prompt)[1]
+        return ['{"과정명": [["%s", "데이터분석 실무 과정"]]}' % pid, img.size]     # 띄어쓰기만 다르게 답해도 원래 글자로
+    monkeypatch.setattr(engine_v2, "ask", fake_ask)
+    monkeypatch.setattr(engine_v2, "zoom_raw", lambda *a, **k: "")
+    r = run(tmp_path, cert_lines)
+    f = by_label(r)
+    assert r["engine"] == "new"
+    assert f["성명"]["source_of_box"] == "상자" and f["성명"]["status"] == "auto"
+    c = f["과정명"]
+    assert c["source_of_box"] == "AI" and c["status"] == "review" and c["value"] == "데이터 분석 실무 과정"
+    assert c["reason"].startswith("위치 출처 AI") and c["checks"]["ids"] is True and c["glyph_ids"]
+    assert "값을 새로 쓰거나 고치지 마세요" in asked[0] and "과정명" in asked[0]
+
+
+def test_old_engine_rows_also_have_source_of_box(tmp_path, monkeypatch, cert_lines):
+    from test_bundle2a import BOX, Calls, by_label, register, run
+    register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": BOX}, {"label": "과정명", "kind": "text"}])
+    Calls(monkeypatch, {.1: "김하늘"}, joint={"과정명": {"ans": "데이터 분석 실무 과정", "ans2": "데이터 분석 실무 과정"}}, zoom={.1: "김하늘"})
+    f = by_label(run(tmp_path, cert_lines))
+    assert (f["성명"]["source_of_box"], f["과정명"]["source_of_box"]) == ("상자", "AI")

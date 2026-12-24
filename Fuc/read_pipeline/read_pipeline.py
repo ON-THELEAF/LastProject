@@ -219,7 +219,11 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None):
         new_name = new_name or UNNAMED
         check()
     base["form_match"] = {"status": "matched" if name else "unknown", "scores": [[n, round(v, 2)] for n, v in ranked[:3]]}
-    if name:
+    base["engine"] = engine()
+    if engine() == "new":       # 새 방식(결정 50·51·60): 위치 출처 상자/AI, AI 칸은 조각 번호로 답
+        out = (read_fields_v2(forms[name], model, proc, ocr, pages, lines_list, routes, check) if name
+               else read_unknown_v2(new_name, model, proc, ocr, pages, lines_list, routes, check)[1])
+    elif name:
         out = read_fields(forms[name], model, proc, ocr, pages, lines_list, check)
     else:
         fm, first, page_of = custom_fields(model, proc, new_name, pages, lines_list, check)
@@ -246,7 +250,8 @@ def _row(key, sp, r, page, box, path, lines):
     if box is None and r["value"]:      # B경로: 값이 적힌 줄을 확인 화면에 표시
         occ = [i for i, _ in occurrences(sp["kind"], r["value"], lines) if i >= 0]
         box = [round(lines[occ[0]][k]) for k in ("x0", "y0", "x1", "y1")] if occ else None
-    return {"key": key, "label": sp["label"], "kind": sp["kind"], "page": page + 1, "line_box": box, "path": path, **r}
+    return {"key": key, "label": sp["label"], "kind": sp["kind"], "page": page + 1, "line_box": box, "path": path,
+            "source_of_box": "상자" if path == "A" else "AI", **r}
 
 
 def _b_decide(sp, first, ans2, page, model, proc, pages, lines_list, note=""):
@@ -383,5 +388,6 @@ from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
 from Fuc.hallucination_check.verify import OCR_GAP_MIN, R_ALIGN, R_CONF, R_EDGE, R_OCR_GAP, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, zoom_second  # noqa: E402,F401
 from Fuc.path_a_ocr.ctc_beam import alternatives, ocr_gap  # noqa: E402
+from Fuc.read_pipeline.engine_v2 import engine, read_fields_v2, read_unknown_v2  # noqa: E402
 from Fuc.path_a_ocr.align import find_transform, to_page, warp  # noqa: E402
 from Fuc.path_a_ocr.box_read import CONF_MIN, SECOND_SCALE, box_pixels, read_box, read_box_info, strip_printed  # noqa: E402,F401
