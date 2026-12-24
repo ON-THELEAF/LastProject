@@ -1,5 +1,7 @@
 """자동 확정 판정 한 곳(FEAT-022). 조건은 두 가지뿐: ① 두 번째 판독이 첫 값과 같음 ② 값이 페이지 글자에 있음.
 - B경로(칸 상자 없음·처음 보는 양식): 두 검사를 다 하되 상태는 늘 확인 필요."""
+import datetime
+import os
 import re
 import unicodedata
 
@@ -17,6 +19,9 @@ R_CONF = "OCR 확신도가 낮음 — 확인하세요"
 R_PRINTED = "서식 인쇄 글자만 읽힘 — 확인하세요"
 R_ALIGN = "페이지를 서식 자리에 맞추지 못함 — 확인하세요"
 R_FORMAT = "번호 형식이 맞지 않음 — 확인하세요"
+R_DATE = "날짜 형식이 맞지 않음 — 확인하세요"
+R_AMOUNT = "금액 형식이 맞지 않음 — 확인하세요"
+R_CHECK = "번호 검증 숫자가 맞지 않음 — 확인하세요"
 
 # 번호 칸 형식(2026-12-02 사용자 결정, FEAT-022 예외): 숫자와 '-'만, 자릿수 모양이 맞아야 한다.
 # 맞지 않으면 확인 필요로만 보낸다(값을 고치지 않고, 형식이 맞다고 자동 확정을 늘리지도 않는다).
@@ -31,6 +36,56 @@ def id_format_bad(spec, value):
     """번호 칸인데 형식이 틀렸는지. 번호 칸이 아니면 False."""
     label = re.sub(r"\s", "", spec["label"])
     return any(re.search(lab, label) and not re.fullmatch(pat, value.strip()) for lab, pat in ID_FORMATS)
+
+
+def common_on():
+    """공통 검사(형식 확대·OCR 후보, 결정 59). BD_COMMON=0이면 끈다(옛 방식 그대로 측정할 때)."""
+    return os.environ.get("BD_COMMON", "1") != "0"
+
+
+DATE_RE = re.compile(r"(\d{4}|\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})")
+AMOUNT_OK = re.compile(r"[\d,.\s원₩\\금정일이삼사오육칠팔구십백천만억조()\-]+")
+
+
+def _real_date(value):
+    m = DATE_RE.search(value)
+    if not m:
+        return False
+    y = int(m[1]) + (2000 if len(m[1]) == 2 else 0)
+    try:
+        datetime.date(y, int(m[2]), int(m[3]))
+    except ValueError:
+        return False
+    return True
+
+
+def _check_digit_ok(digits, weights, mod_extra=False):
+    total = sum(int(d) * w for d, w in zip(digits, weights))
+    if mod_extra:       # 사업자등록번호: 9번째 자리 × 5의 십의 자리를 더한다(국세청 공개 방식)
+        total += int(digits[8]) * 5 // 10
+    return (10 - total % 10) % 10 == int(digits[-1])
+
+
+def format_problem(spec, value):
+    """형식이 틀린 이유(확인 필요 사유) 또는 ''. 값을 고치지 않고, 맞다고 자동 확정을 늘리지도 않는다(결정 46·52)."""
+    v = (value or "").strip()
+    if not v or v == "없음":
+        return ""
+    if id_format_bad(spec, v):
+        return R_FORMAT
+    if not common_on():
+        return ""
+    label = re.sub(r"\s", "", spec["label"])
+    if spec["kind"] == "date" and not _real_date(v):
+        return R_DATE
+    if spec["kind"] == "amount" and not (AMOUNT_OK.fullmatch(v) and re.search(r"[\d일이삼사오육칠팔구십백천만억]", v)):
+        return R_AMOUNT
+    digits = re.sub(r"\D", "", v)
+    if re.search(r"사업자(등록)?번호", label) and len(digits) == 10 and not _check_digit_ok(digits, (1, 3, 7, 1, 3, 7, 1, 3, 5), True):
+        return R_CHECK
+    if "법인등록번호" in label and len(digits) == 13 and not _check_digit_ok(digits, (1, 2) * 6):
+        return R_CHECK
+    return ""
 
 
 def zoom_second(spec):
@@ -75,8 +130,8 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
     sec = False if second_failed or second is None or empty else same_value(spec, first, second)
     if empty:
         reason = R_EMPTY
-    elif id_format_bad(spec, value):
-        reason = R_FORMAT
+    elif format_problem(spec, value):
+        reason = format_problem(spec, value)
     elif second_failed or second is None:
         reason = R_FAILED
     elif sec is False:
