@@ -300,9 +300,9 @@ def read_a_field(sp, model, proc, ocr, img, lines, check):
     두 번째 판독 = 이름·번호·날짜·기관·주소 칸은 같은 상자를 확대해 Qwen에 OCR 힌트 없이, 나머지는 확대해 PaddleOCR로
     (이때 OCR 확신도가 낮으면 확인 필요). 글자가 상자 가장자리에 걸리면 어느 칸이든 확인 필요(잘린 값)."""
     printed = sp.get("printed", [])
-    first, second, failed, warn = "", None, False, ""
+    first, second, failed, warn, a = "", None, False, "", {}
     try:        # OCR·모델 오류는 그 칸만 사용자 확인(문서 전체를 멈추지 않음)
-        a = read_box_info(ocr, img, sp["box"])
+        a = read_box_info(ocr, img, sp["box"], cands=common_on())
         first = strip_printed(a["text"], printed)
         if a["text"] and not first:
             warn = R_PRINTED
@@ -322,9 +322,25 @@ def read_a_field(sp, model, proc, ocr, img, lines, check):
     except Exception:
         failed = True
     r = decide(sp, first, second, lines, path="A", second_failed=failed)
+    if not failed and a.get("cands") is not None:
+        r = ocr_candidate_check(sp, r, a["cands"], second)
     if warn == R_PRINTED:       # 값이 서식 인쇄 글자뿐: 빈 값 사유 대신 이 사유로
         return {**r, "status": "review", "reason": R_PRINTED}
     return flag_review(r, warn)
+
+
+def ocr_candidate_check(sp, r, pieces, second):
+    """OCR 후보(FEAT-039, 공통 검사). Qwen(두 번째 판독) 값이 2등 이하 후보로 만든 값과 같으면 그 후보를 맨 앞에,
+    아니면 조각 하나라도 1·2등 확률 차이가 기준보다 작으면 확인 필요. 값은 바꾸지 않는다."""
+    gaps = [g for g in map(ocr_gap, pieces) if g is not None]
+    r = {**r, "checks": {**r["checks"], "ocr_gap": round(min(gaps), 4) if gaps else None}}
+    alt = next((v for v in alternatives(pieces) if second and same_value(sp, v, second)), None)
+    if alt and not same_value(sp, r["value"], second):
+        cands = [alt] + [c for c in r.get("candidates", []) if c != alt]
+        return {**r, "status": "review", "reason": R_OCR_QWEN, "candidates": cands or [alt]}
+    if gaps and min(gaps) < OCR_GAP_MIN:
+        return flag_review(r, R_OCR_GAP)
+    return r
 
 
 def read_new_fields(fm, first, page_of, model, proc, pages, lines_list, check):
@@ -365,6 +381,7 @@ from Fuc.path_b_vlm.path_b_vlm import ask, garbled, load, with_ocr  # noqa: E402
 from Fuc.pdf_text.pdf_text import extract_text_layer  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
-from Fuc.hallucination_check.verify import R_ALIGN, R_CONF, R_EDGE, R_PRINTED, decide, flag_review, zoom_second  # noqa: E402,F401
+from Fuc.hallucination_check.verify import OCR_GAP_MIN, R_ALIGN, R_CONF, R_EDGE, R_OCR_GAP, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, zoom_second  # noqa: E402,F401
+from Fuc.path_a_ocr.ctc_beam import alternatives, ocr_gap  # noqa: E402
 from Fuc.path_a_ocr.align import find_transform, to_page, warp  # noqa: E402
 from Fuc.path_a_ocr.box_read import CONF_MIN, SECOND_SCALE, box_pixels, read_box, read_box_info, strip_printed  # noqa: E402,F401

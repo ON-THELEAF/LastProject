@@ -146,11 +146,11 @@ class Calls:
     def __init__(self, monkeypatch, box_values, joint=None, box_error=None, zoom=None, info=None):
         self.log = []
 
-        def read_box_info(ocr, img, box, scale=1):
+        def read_box_info(ocr, img, box, scale=1, cands=False):
             self.log.append(("read_box", box["x0"], scale))
             if box_error and box_error(box, scale):
                 raise RuntimeError("GPU 메모리 부족")
-            return {"text": box_values[box["x0"]], "score": 0.99, "edge": False, **(info or {}).get((box["x0"], scale), {})}
+            return {"text": box_values[box["x0"]], "score": 0.99, "edge": False, "cands": None, **(info or {}).get((box["x0"], scale), {})}
 
         def qwen(name):
             def f(*a, **k):

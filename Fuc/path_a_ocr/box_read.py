@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from Fuc.path_a_ocr.ctc_beam import line_candidates
 from Fuc.path_a_ocr.path_a_ocr import lines_xy, ocr_items
 
 PAD = 8      # 상자를 조금 넉넉히 잘라 OCR한다(상자 밖 글자는 값에 넣지 않고, 걸친 글자를 찾는 데만 쓴다)
@@ -24,8 +25,9 @@ def _crosses(a0, a1, edge, tol):
     return a0 < edge - tol and a1 > edge + tol
 
 
-def read_box_info(ocr, img, box, scale=1):
-    """칸 상자 자리를 잘라(scale배 확대) OCR → {"text", "score": 가장 낮은 글자 확신도, "edge": 상자 선에 걸친 글자가 있는지}.
+def read_box_info(ocr, img, box, scale=1, cands=False):
+    """칸 상자 자리를 잘라(scale배 확대) OCR → {"text", "score": 가장 낮은 글자 확신도, "edge": 상자 선에 걸친 글자가 있는지,
+    "cands": cands=True면 값 조각마다 OCR 후보 [(글, 확률)](FEAT-039), 아니면 None}.
     값 = 가운데가 상자 안에 있는 글자만(옆 칸 이름·윗줄·아랫줄 글자는 뺀다). 줄은 위→아래, 줄 안은 왼→오른."""
     x0, y0, x1, y1 = box_pixels(box, img.size)
     cx0, cy0 = max(0, x0 - PAD), max(0, y0 - PAD)
@@ -43,7 +45,11 @@ def read_box_info(ocr, img, box, scale=1):
         any(_crosses(i["y0"], i["y1"], e, tol) for i in inside for e in (by0, by1))
     # 상자 끝에 걸린 라벨 구분 기호('성명: 김하늘'의 ':')는 값이 아니다
     text = " ".join(L["text"] for L in lines_xy(inside, tol=10 * scale)).strip(" :：·|")
-    return {"text": text, "score": min((i["score"] for i in inside), default=1.0), "edge": edge}
+    pieces = None
+    if cands:       # 값 조각을 줄 순서대로 다시 인식해 후보를 받는다
+        ordered = [p for L in lines_xy(inside, tol=10 * scale) for p in L["parts"]]
+        pieces = line_candidates(ocr, [crop.crop((round(p["x0"]), round(p["y0"]), round(p["x1"]), round(p["y1"]))) for p in ordered])
+    return {"text": text, "score": min((i["score"] for i in inside), default=1.0), "edge": edge, "cands": pieces}
 
 
 def read_box(ocr, img, box, scale=1):
