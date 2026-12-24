@@ -6,12 +6,13 @@ from pathlib import Path
 
 from PIL import Image
 
-from Fuc.path_a_ocr.ctc_beam import line_candidates
+from Fuc.path_a_ocr.ctc_beam import line_candidates, merge_candidates
 from Fuc.path_a_ocr.path_a_ocr import lines_xy, ocr_items
 
 PAD = 8      # 상자를 조금 넉넉히 잘라 OCR한다(상자 밖 글자는 값에 넣지 않고, 걸친 글자를 찾는 데만 쓴다)
 SECOND_SCALE = 2.5      # 두 번째 판독: 같은 상자를 2.5배 확대해 다시 읽는다(2026-12-02 사용자 결정: 2~3배)
 EDGE_TOL = 2            # 글자 상자가 칸 상자 선을 이만큼(px, 확대 전) 넘어 양쪽에 걸치면 '가장자리에 걸림'
+EDGE_MARKS = " :：·|"     # 값 앞뒤에서 떼는 라벨 구분 기호(후보에도 같은 규칙)
 CONF_MIN = 0.9          # PaddleOCR 글자 확신도가 이보다 낮으면 확인 필요
 
 
@@ -44,11 +45,12 @@ def read_box_info(ocr, img, box, scale=1, cands=False):
     edge = any(_crosses(i["x0"], i["x1"], e, tol) for i in items for e in (bx0, bx1)) or \
         any(_crosses(i["y0"], i["y1"], e, tol) for i in inside for e in (by0, by1))
     # 상자 끝에 걸린 라벨 구분 기호('성명: 김하늘'의 ':')는 값이 아니다
-    text = " ".join(L["text"] for L in lines_xy(inside, tol=10 * scale)).strip(" :：·|")
+    text = " ".join(L["text"] for L in lines_xy(inside, tol=10 * scale)).strip(EDGE_MARKS)
     pieces = None
     if cands:       # 값 조각을 줄 순서대로 다시 인식해 후보를 받는다
         ordered = [p for L in lines_xy(inside, tol=10 * scale) for p in L["parts"]]
-        pieces = line_candidates(ocr, [crop.crop((round(p["x0"]), round(p["y0"]), round(p["x1"]), round(p["y1"]))) for p in ordered])
+        pieces = [merge_candidates(c, EDGE_MARKS) for c in
+                  line_candidates(ocr, [crop.crop((round(p["x0"]), round(p["y0"]), round(p["x1"]), round(p["y1"]))) for p in ordered])]
     return {"text": text, "score": min((i["score"] for i in inside), default=1.0), "edge": edge, "cands": pieces}
 
 

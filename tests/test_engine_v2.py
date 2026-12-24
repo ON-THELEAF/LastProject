@@ -124,3 +124,9 @@ def test_box_read_gives_candidates_per_piece(tmp_path, cert_lines, ocr):
     pdf = make_pdf(cert_lines, tmp_path / "c.pdf")
     info = read_box_info(ocr, bd.load_pages([pdf])[0], value_box(pdf, "김하늘"), cands=True)
     assert info["cands"] and info["cands"][0][0][0].replace(" ", "") == "김하늘"
+
+
+def test_merge_candidates_drops_label_marks():
+    from Fuc.path_a_ocr.ctc_beam import merge_candidates
+    m = merge_candidates([(":김하늘", 0.57), ("김하늘", 0.27), (": 김하늘", 0.12), ("김하놀", 0.02)], " :：·|")
+    assert m[0][0] == "김하늘" and m[0][1] == pytest.approx(0.96) and m[1][0] == "김하놀"

@@ -61,6 +61,16 @@ def ctc_candidates(probs, character, n=N_CANDIDATES):
     return sorted(((t, min(1.0, p)) for t, p in by_text.items()), key=lambda x: -x[1])[:n]
 
 
+def merge_candidates(cands, marks):
+    """후보 글의 앞뒤 구분 기호를 값과 같은 규칙으로 떼고, 같아진 글은 확률을 더한다(':김하늘'과 '김하늘'은 같은 읽기)."""
+    out = {}
+    for text, p in cands:
+        t = text.strip(marks)
+        if t:
+            out[t] = out.get(t, 0.0) + p
+    return sorted(((t, min(1.0, p)) for t, p in out.items()), key=lambda x: -x[1])
+
+
 def ocr_gap(cands):
     """1등 확률 − 2등 확률(후보가 하나면 1등 확률). 후보가 없으면 None."""
     if not cands:
