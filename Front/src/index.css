@@ -28,3 +28,17 @@
 .crop img { position: absolute; max-width: none; }
 .crop i { position: absolute; border: 2px solid #d92d20; border-radius: 4px; }
 .crop i.ok { border-color: #d9a400; }
+/* 양식 등록: 쪽 이미지 위에 칸 상자 그리기(Astryx에 없는 부분만). 색은 위치 출처 "상자" 배지와 같은 파랑 */
+.draw { cursor: crosshair; user-select: none; }
+.draw button { border-color: #2563eb; background: rgb(37 99 235 / 10%); pointer-events: none; }
+.draw button span { position: absolute; left: -2px; bottom: 100%; padding: 1px 4px; border-radius: 3px 3px 0 0; background: #2563eb; color: #fff; font-size: 11px; line-height: 14px; white-space: nowrap; opacity: 0; }
+.draw button:hover span, .draw button.on span { opacity: 1; }
+.draw button.on { z-index: 1; }
+/* 잡는 자리는 테두리보다 안쪽: 붙어 있는 옆 칸을 이어 그릴 때 이 상자가 잡히지 않게 */
+.draw b { position: absolute; inset: min(4px, 20%); pointer-events: auto; cursor: move; touch-action: none; }
+.draw i { position: absolute; width: 9px; height: 9px; max-height: 45%; border: 2px solid #2563eb; background: #fff; }
+.draw .nw { left: 0; top: 0; cursor: nwse-resize; }
+.draw .se { right: 0; bottom: 0; cursor: nwse-resize; }
+.draw .ne { right: 0; top: 0; cursor: nesw-resize; }
+.draw .sw { left: 0; bottom: 0; cursor: nesw-resize; }
+.ghost { position: absolute; border: 2px dashed #2563eb; background: rgb(37 99 235 / 10%); pointer-events: none; }

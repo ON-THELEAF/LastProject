@@ -228,7 +228,7 @@ function FormBar({ doc, onChange }: { doc: Doc; onChange: (form: string) => void
   );
 }
 
-export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
+export function Verify({ go, store, registered, onRegister }: { go: Go; store: ReaderStore; registered: string[]; onRegister: (doc: Doc) => void }) {
   const { docs, left } = store;
   const start = Math.max(0, docs.findIndex((d) => reviewCount(d) > 0));
   const [current, setCurrent] = useState(start);
@@ -281,6 +281,7 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
       .catch(report);
 
   const need = reviewCount(doc);
+  const canRegister = (d: Doc) => d.new_type && !reviewCount(d) && !registered.includes(d.json_path) && !store.rereading.includes(d.json_path);
   const rows = doc.fields.map((f, i) => [f, i] as const).filter(([f]) => show === "all" || isReview(f) === (show === "review"));
   const img = Array.isArray(images) ? images[page - 1] : undefined;
 
@@ -297,6 +298,18 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
               <Button label="내보내기" variant="primary" onClick={() => go("export")} />
             </HStack>
             {!left && <Banner status="success" title="확인할 칸이 모두 끝났어요" description="내보내기를 눌러 엑셀로 저장하세요." />}
+            {canRegister(doc) && (
+              <Banner
+                status="info"
+                title={
+                  <HStack gap={3} vAlign="center">
+                    새 양식으로 등록할까요?
+                    <Button label="양식 등록" size="sm" isDisabled={!Array.isArray(images)} onClick={() => onRegister(doc)} />
+                  </HStack>
+                }
+                description="등록해 두면 다음부터 같은 서식의 문서를 칸 자리에서 읽어요."
+              />
+            )}
             {!rereading && unreadText(doc) && (
               <Banner
                 status="warning"
@@ -318,7 +331,7 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
               <ListItem
                 key={d.json_path}
                 label={d.source.join(", ")}
-                description={reviewCount(d) ? `확인 필요 ${reviewCount(d)}칸` : "확인 완료"}
+                description={reviewCount(d) ? `확인 필요 ${reviewCount(d)}칸` : canRegister(d) ? "확인 완료 · 양식 등록 가능" : "확인 완료"}
                 isSelected={i === current}
                 onClick={() => open(i)}
               />

@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
-import { call, DATA_EXT, report, type Template } from "./api";
+import { call, DATA_EXT, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
 import { ExportPage } from "./export";
+import { FormList } from "./forms";
 import { Home } from "./home";
 import { Pick } from "./pick";
 import { Reader } from "./read";
+import { Register } from "./register";
 import { useReaderStore } from "./store";
 import type { Screen } from "./ui";
 import { Verify } from "./verify";
@@ -65,9 +70,27 @@ export default function App() {
 
   // '문서 읽기' 메뉴는 하던 단계로 돌아간다
   const [step, setStep] = useState<Screen>("reader");
-  const go = (s: Screen) => {
+  const show = (s: Screen) => {
+    dirty.current = false;
     setScreen(s);
     if (READING.includes(s)) setStep(s);
+  };
+  // 양식을 그리던 중이면 한 번 묻고 나간다
+  const dirty = useRef(false);
+  const [leaving, setLeaving] = useState<Screen | null>(null);
+  const go = (s: Screen) => (dirty.current ? setLeaving(s) : show(s));
+  useEffect(() => {
+    const ask = (e: BeforeUnloadEvent) => dirty.current && e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
+
+  const [source, setSource] = useState<Doc>(); // 등록할 문서(없으면 빈 서식 파일)
+  const [registered, setRegistered] = useState<string[]>([]); // 양식으로 등록한 문서(json_path)
+  const [shelf, setShelf] = useState("forms");
+  const register = (doc?: Doc) => {
+    setSource(doc);
+    go("register");
   };
 
   return (
@@ -80,7 +103,7 @@ export default function App() {
             <TopNavItem
               key={s}
               label={label}
-              isSelected={s === "reader" ? READING.includes(screen) : s === screen}
+              isSelected={s === "reader" ? READING.includes(screen) : s === screen || (s === "documents" && screen === "register")}
               onClick={() => go(s === "reader" && !READING.includes(screen) ? step : s)}
             />
           ))}
@@ -91,9 +114,50 @@ export default function App() {
       {screen === "home" && <Home go={go} route={route} />}
       {screen === "reader" && <Reader go={go} store={store} blocked={server && !server.models_ok ? server.message : ""} />}
       {screen === "pick" && <Pick go={go} store={store} />}
-      {screen === "verify" && <Verify go={go} store={store} />}
+      {screen === "verify" && <Verify go={go} store={store} registered={registered} onRegister={register} />}
       {screen === "export" && <ExportPage go={go} store={store} />}
-      {screen === "documents" && <DocumentManager templates={templates} refresh={refreshTemplates} />}
+      {screen === "documents" && (
+        <Layout
+          header={
+            <LayoutHeader padding={3}>
+              <SegmentedControl label="양식 종류" value={shelf} onChange={setShelf}>
+                <SegmentedControlItem value="forms" label="읽기 양식" />
+                <SegmentedControlItem value="word" label="워드 양식(문서 만들기)" />
+              </SegmentedControl>
+            </LayoutHeader>
+          }
+          content={
+            <LayoutContent padding={0}>
+              {shelf === "forms" ? <FormList onRegister={() => register()} /> : <DocumentManager templates={templates} refresh={refreshTemplates} />}
+            </LayoutContent>
+          }
+        />
+      )}
+      {screen === "register" && (
+        <Register
+          doc={source}
+          docPages={source && Array.isArray(store.images[source.json_path]) ? (store.images[source.json_path] as PageImage[]) : undefined}
+          onDirty={(d) => (dirty.current = d)}
+          onExit={() => go(source ? "verify" : "documents")}
+          onSaved={() => source && setRegistered((r) => [...r, source.json_path])}
+          onForms={() => {
+            setShelf("forms");
+            go("documents");
+          }}
+        />
+      )}
+      <AlertDialog
+        isOpen={!!leaving}
+        onOpenChange={(open) => !open && setLeaving(null)}
+        title="등록하던 양식을 버릴까요?"
+        description="아직 저장하지 않았어요. 나가면 그린 상자와 칸이 사라져요."
+        actionLabel="버리고 나가기"
+        cancelLabel="계속 등록하기"
+        onAction={() => {
+          show(leaving!);
+          setLeaving(null);
+        }}
+      />
       {screen === "builder" && (
         <EmptyState
           title="문서 만들기는 준비 중이에요"
