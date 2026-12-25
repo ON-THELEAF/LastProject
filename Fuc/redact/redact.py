@@ -2,8 +2,8 @@
 원본 문서·확인 화면·서버 JSON 로그는 바꾸지 않는다.
 
 찾는 규칙은 kordoc(MIT License, Copyright (c) 2026 chrisryugj, https://github.com/chrisryugj/kordoc)
-src/redact-rules.ts 를 참고해 다시 썼다(코드를 옮기지 않음): 주민·외국인등록번호 앞 6자리 생년월일 검증과 성별 자리로 세기 정하기,
-'법인' 라벨이 있으면 주민번호로 보지 않기(여기서는 '법인등록번호' 라벨이 바로 앞일 때만), 전화번호 가입자 번호가 모두 0이면 자리표시자로 보기.
+src/redact-rules.ts 를 참고해 다시 썼다(코드를 옮기지 않음): '법인' 라벨이 있으면 주민번호로 보지 않기
+(여기서는 칸 이름이나 번호 바로 앞 라벨이 '법인등록번호'일 때만. 생년월일·검증 숫자는 보지 않음, 결정 56·64), 전화번호 가입자 번호가 모두 0이면 자리표시자로 보기.
 가린 사본은 pypdfium2(Apache-2.0)로 쪽을 그림으로 만들고 Pillow로 칠한 뒤 그림만 담은 PDF로 묶는다(PyMuPDF는 쓰지 않음)."""
 import re
 from pathlib import Path
@@ -20,19 +20,13 @@ ACCOUNT_BARE_RE = re.compile(r"(?<![\d-])\d{2,6}(?:-\d{2,7}){1,3}(?![\d-])")
 CORP_LABEL_RE = re.compile(r"법인등록번호[:：]?$")   # 번호 바로 앞(띄어쓰기 무시)이 이 라벨일 때만 법인등록번호로 본다
 
 
-def _corp_ok(digits):
-    """법인등록번호 검증 숫자(가중치 1,2 반복)."""
-    s = sum(int(d) * w for d, w in zip(digits[:12], (1, 2) * 6))
-    return (10 - s % 10) % 10 == int(digits[12])
-
-
 def _rrn_spans(text):
     """6-7자리 숫자는 모두 주민·외국인등록번호로 보고 뒷자리를 가린다(생년월일 검증 안 함: OCR 한 글자 오독에도 새지 않게).
-    칸 이름이나 번호 바로 앞 라벨이 '법인등록번호'이고 법인 검증 숫자가 맞을 때만 뺀다(애매하면 가림)."""
+    칸 이름이나 번호 바로 앞 라벨이 '법인등록번호'일 때만 뺀다(애매하면 가림)."""
     out = []
     for m in RRN_RE.finditer(text):
         before = re.sub(r"\s", "", text[:m.start()])
-        if CORP_LABEL_RE.search(before) and _corp_ok(m[1] + m[3]):
+        if CORP_LABEL_RE.search(before):
             continue
         out.append((m.start(3), m.end(3)))
     return out
@@ -108,31 +102,42 @@ def _page_images(paths):
     return out
 
 
+def line_parts(L):
+    """글자 줄 → (조각들, 조각을 띄어쓰기로 이은 글, 조각마다 글 안 시작 자리)."""
+    parts = L.get("parts") or [L]
+    text, offs = "", []
+    for p in parts:
+        if text:
+            text += " "
+        offs.append(len(text))
+        text += p["text"]
+    return parts, text, offs
+
+
+def span_rects(parts, offs, s, e, pad=PAD):
+    """글 자리 [s, e)가 걸친 조각마다 상자. 조각 일부만 걸리면 글자 수 비율로 자르되 글자 폭 차이(하이픈은 숫자보다 좁음)에
+    대비해 양끝을 반 글자씩 넓힌다."""
+    out = []
+    for p, o in zip(parts, offs):
+        a, b = max(s, o), min(e, o + len(p["text"]))
+        if a >= b:
+            continue
+        cw = (p["x1"] - p["x0"]) / len(p["text"])
+        out.append((max(p["x0"], p["x0"] + cw * (a - o - 0.5)) - pad, p["y0"] - pad,
+                    min(p["x1"], p["x0"] + cw * (b - o + 0.5)) + pad, p["y1"] + pad))
+    return out
+
+
 def piece_rects(lines_list, routes, opts):
-    """쪽마다 칠할 상자 [(쪽, x0, y0, x1, y1)]. 글자 줄 안에서 규칙을 찾고(윗줄을 라벨 문맥으로), 조각 일부만 걸리면
-    글자 수 비율로 자르되 글자 폭 차이(하이픈은 숫자보다 좁음)에 대비해 양끝을 반 글자씩 넓힌다."""
+    """쪽마다 칠할 상자 [(쪽, x0, y0, x1, y1)]. 글자 줄 안에서 규칙을 찾는다(윗줄을 라벨 문맥으로)."""
     rects = []
     for pi, lines in enumerate(lines_list):
         above = ""
         for L in lines or []:
-            parts = L.get("parts") or [L]
-            text, offs = "", []
-            for p in parts:
-                if text:
-                    text += " "
-                offs.append(len(text))
-                text += p["text"]
+            parts, text, offs = line_parts(L)
             spans = find_spans(text, opts, above)
             above = text
-            for s, e in spans:
-                for p, o in zip(parts, offs):
-                    a, b = max(s, o), min(e, o + len(p["text"]))
-                    if a >= b:
-                        continue
-                    n, w = len(p["text"]), p["x1"] - p["x0"]
-                    cw = w / n
-                    rects.append((pi, max(p["x0"], p["x0"] + cw * (a - o - 0.5)) - PAD, p["y0"] - PAD,
-                                  min(p["x1"], p["x0"] + cw * (b - o + 0.5)) + PAD, p["y1"] + PAD))
+            rects += [(pi, *r) for s, e in spans for r in span_rects(parts, offs, s, e)]
     return rects
 
 

@@ -1,5 +1,5 @@
-"""자동 확정 판정 한 곳(FEAT-022). 조건은 두 가지뿐: ① 두 번째 판독이 첫 값과 같음 ② 값이 페이지 글자에 있음.
-- B경로(칸 상자 없음·처음 보는 양식): 두 검사를 다 하되 상태는 늘 확인 필요."""
+"""자동 확정 판정 한 곳(FEAT-022, 결정 62). 조건: ① 위치 출처 상자(A경로) ② 두 번째 판독이 첫 값과 같음 ③ 값이 페이지 글자에 있음(페이지 대조)
+④ 확인 필요로만 보내는 검사(형식 등)에 걸리지 않음. B경로(AI 칸): 같은 검사를 다 하되 상태는 늘 확인 필요."""
 import datetime
 import os
 import re
@@ -13,7 +13,7 @@ R_EMPTY = "값을 읽지 못함 — 확인하세요"
 R_FAILED = "두 번째 판독 실패 — 확인하세요"
 R_SECOND = "두 번째 판독 값이 다름 — 확인하세요"
 R_PAGE = "페이지 글자에서 값을 못 찾음 — 확인하세요"
-R_B = "처음 보는 칸(B경로) — 확인하세요"
+R_B = "위치 출처 AI — 확인하세요"      # 다른 검사를 모두 통과한 AI 칸(기능명세서 FEAT-022·INTERFACE와 같은 이름)
 R_EDGE = "글자가 칸 상자 가장자리에 걸림 — 확인하세요"
 R_CONF = "OCR 확신도가 낮음 — 확인하세요"
 R_PRINTED = "서식 인쇄 글자만 읽힘 — 확인하세요"
@@ -22,9 +22,7 @@ R_FORMAT = "번호 형식이 맞지 않음 — 확인하세요"
 R_DATE = "날짜 형식이 맞지 않음 — 확인하세요"
 R_AMOUNT = "금액 형식이 맞지 않음 — 확인하세요"
 R_CHECK = "번호 검증 숫자가 맞지 않음 — 확인하세요"
-R_OCR_GAP = "OCR 오독 의심(후보 차이) — 확인하세요"
 R_OCR_QWEN = "OCR 오독 의심(Qwen 불일치) — 확인하세요"
-OCR_GAP_MIN = float(os.environ.get("BD_OCR_GAP", "0.1"))   # 1·2등 확률 차이 기준. 220장 측정으로 정한다(FEAT-039)
 
 # 번호 칸 형식(2026-12-02 사용자 결정, FEAT-022 예외): 숫자와 '-'만, 자릿수 모양이 맞아야 한다.
 # 맞지 않으면 확인 필요로만 보낸다(값을 고치지 않고, 형식이 맞다고 자동 확정을 늘리지도 않는다).
@@ -42,7 +40,7 @@ def id_format_bad(spec, value):
 
 
 def common_on():
-    """공통 검사(형식 확대·OCR 후보, 결정 59). BD_COMMON=0이면 끈다(옛 방식 그대로 측정할 때)."""
+    """공통 검사(형식 확대·OCR 후보, 결정 59). BD_COMMON=0이면 끈다(측정에서 2026-12-02 방식 ①을 다시 낼 때)."""
     return os.environ.get("BD_COMMON", "1") != "0"
 
 
@@ -70,7 +68,8 @@ def _check_digit_ok(digits, weights, mod_extra=False):
 
 
 def format_problem(spec, value):
-    """형식이 틀린 이유(확인 필요 사유) 또는 ''. 값을 고치지 않고, 맞다고 자동 확정을 늘리지도 않는다(결정 46·52)."""
+    """형식이 틀린 이유(확인 필요 사유) 또는 ''. 값을 고치지 않고, 맞다고 자동 확정을 늘리지도 않는다(결정 46·64).
+    검증 숫자는 사업자등록번호만 본다. 주민·외국인·법인등록번호는 숫자·'-'·자릿수만."""
     v = (value or "").strip()
     if not v or v == "없음":
         return ""
@@ -85,8 +84,6 @@ def format_problem(spec, value):
         return R_AMOUNT
     digits = re.sub(r"\D", "", v)
     if re.search(r"사업자(등록)?번호", label) and len(digits) == 10 and not _check_digit_ok(digits, (1, 3, 7, 1, 3, 7, 1, 3, 5), True):
-        return R_CHECK
-    if "법인등록번호" in label and len(digits) == 13 and not _check_digit_ok(digits, (1, 2) * 6):
         return R_CHECK
     return ""
 

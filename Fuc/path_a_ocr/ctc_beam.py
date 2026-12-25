@@ -37,7 +37,7 @@ def ctc_candidates(probs, character, n=N_CANDIDATES):
     if probs.min() < 0 or probs.max() > 1.0001:      # softmax가 아니면 시점마다 정규화
         e = np.exp(probs - probs.max(axis=1, keepdims=True))
         probs = e / e.sum(axis=1, keepdims=True)
-    beams = {(): (0.0, NEG)}         # 접두(글자 번호들) → (blank로 끝난 로그 확률, 글자로 끝난 로그 확률)
+    beams = {(): (0.0, NEG)}         # 접두(글자 색인들) → (blank로 끝난 로그 확률, 글자로 끝난 로그 확률)
     for row in probs:
         order = np.argsort(row[1:])[::-1][:FRAME_TOP_K] + 1
         top = [int(c) for c in order if row[c] >= MIN_SYMBOL_PROB]

@@ -1,6 +1,5 @@
 """A경로: 관리자가 그린 칸 상자 자리만 잘라 PaddleOCR로 읽는다. 두 번째 판독은 read_pipeline이 정한다
 (이름·번호·날짜·기관·주소 칸은 같은 상자를 확대해 Qwen에, 나머지는 확대해 PaddleOCR로 — 2026-12-02 사용자 결정)."""
-import os
 import re
 import tempfile
 from pathlib import Path
@@ -12,8 +11,7 @@ from Fuc.path_a_ocr.path_a_ocr import lines_xy, ocr_items
 
 PAD = 8      # 상자를 조금 넉넉히 잘라 OCR한다(상자 밖 글자는 값에 넣지 않고, 걸친 글자를 찾는 데만 쓴다)
 SECOND_SCALE = 2.5      # 두 번째 판독: 같은 상자를 2.5배 확대해 다시 읽는다(2026-12-02 사용자 결정: 2~3배)
-EDGE_TOL = 2            # 옛 기준: 글자 상자가 칸 상자 선을 이만큼(px, 확대 전) 넘어 양쪽에 걸치면 '가장자리에 걸림'
-EDGE_RATIO = float(os.environ.get("BD_EDGE_RATIO", "0.07"))   # 새 기준(결정 61): 글자 높이 × 이 비율. 220장 중앙 글자 높이로 2px와 맞춘다
+EDGE_RATIO = 0.069      # 글자 상자가 칸 상자 선을 글자 높이 × 이만큼 넘어 양쪽에 걸치면 '가장자리에 걸림'(결정 66: 150dpi 글자 높이 29px의 2px)
 EDGE_MARKS = " :：·|"     # 값 앞뒤에서 떼는 라벨 구분 기호(후보에도 같은 규칙)
 CONF_MIN = 0.9          # PaddleOCR 글자 확신도가 이보다 낮으면 확인 필요
 
@@ -37,9 +35,8 @@ def edge_overs(items, inside, box):
     return max((o for o, _ in overs), default=0.0), max((o / h for o, h in overs if h > 0), default=0.0)
 
 
-def edge_hit(over_px, over_ratio):
-    """BD_EDGE=ratio면 글자 높이 대비 기준, 아니면 옛 2px 기준(측정으로 바꿀 때까지)."""
-    return over_ratio > EDGE_RATIO if os.environ.get("BD_EDGE", "px") == "ratio" else over_px > EDGE_TOL
+def edge_hit(over_ratio):
+    return over_ratio > EDGE_RATIO
 
 
 def read_box_info(ocr, img, box, scale=1, cands=False):
@@ -67,7 +64,7 @@ def read_box_info(ocr, img, box, scale=1, cands=False):
         ordered = [p for L in lines_xy(inside, tol=10 * scale) for p in L["parts"]]
         pieces = [merge_candidates(c, EDGE_MARKS) for c in
                   line_candidates(ocr, [crop.crop((round(p["x0"]), round(p["y0"]), round(p["x1"]), round(p["y1"]))) for p in ordered])]
-    return {"text": text, "score": min((i["score"] for i in inside), default=1.0), "edge": edge_hit(over_px, over_ratio), "cands": pieces,
+    return {"text": text, "score": min((i["score"] for i in inside), default=1.0), "edge": edge_hit(over_ratio), "cands": pieces,
             "edge_over": (round(over_px, 2), round(over_ratio, 4)), "glyph_h": heights[len(heights) // 2] if heights else None}
 
 

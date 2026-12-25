@@ -221,11 +221,7 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None):
         new_name = new_name or UNNAMED
         check()
     base["form_match"] = {"status": "matched" if name else "unknown", "scores": [[n, round(v, 2)] for n, v in ranked[:3]]}
-    base["engine"] = engine()
-    if engine() == "new":       # 새 방식(결정 50·51·60): 위치 출처 상자/AI, AI 칸은 조각 번호로 답
-        out = (read_fields_v2(forms[name], model, proc, ocr, pages, lines_list, routes, check) if name
-               else read_unknown_v2(new_name, model, proc, ocr, pages, lines_list, routes, check)[1])
-    elif name:
+    if name:
         out = read_fields(forms[name], model, proc, ocr, pages, lines_list, check)
     else:
         fm, first, page_of = custom_fields(model, proc, new_name, pages, lines_list, check)
@@ -259,11 +255,22 @@ def b_second(model, proc, img, lines, spec, first, ans2):
 
 
 def _row(key, sp, r, page, box, path, lines):
-    if box is None and r["value"]:      # B경로: 값이 적힌 줄을 확인 화면에 표시
+    if box is None and r["value"]:      # B경로: 값이 적힌 줄에서 값 글자 자리(확인 화면 표시·양식 등록 제안 상자)
         occ = [i for i, _ in occurrences(sp["kind"], r["value"], lines) if i >= 0]
-        box = [round(lines[occ[0]][k]) for k in ("x0", "y0", "x1", "y1")] if occ else None
+        box = value_box(lines[occ[0]], r["value"]) if occ else None
     return {"key": key, "label": sp["label"], "kind": sp["kind"], "page": page + 1, "line_box": box, "path": path,
             "source_of_box": "상자" if path == "A" else "AI", **r}
+
+
+def value_box(L, value):
+    """줄 안에서 값 글자 자리만큼 자른 상자 [x0, y0, x1, y1](라벨 뺌). 줄 글에 값이 그대로 없으면 줄 전체.
+    shortcut: 표기를 정리한 값(날짜 '2026-10-31' 등)은 줄 전체로 둔다, 관리자가 상자를 고치면 된다."""
+    parts, text, offs = line_parts(L)
+    m = re.search(r"\s*".join(map(re.escape, re.sub(r"\s", "", value))), text)
+    rs = span_rects(parts, offs, m.start(), m.end(), pad=0) if m else []
+    if not rs:
+        return [round(L[k]) for k in ("x0", "y0", "x1", "y1")]
+    return [round(min(r[0] for r in rs)), round(min(r[1] for r in rs)), round(max(r[2] for r in rs)), round(max(r[3] for r in rs))]
 
 
 def _b_decide(sp, first, ans2, page, model, proc, pages, lines_list, note=""):
@@ -350,8 +357,8 @@ def read_a_field(sp, model, proc, ocr, img, lines, check):
 
 
 def ocr_candidate_check(sp, r, pieces, second):
-    """OCR 후보(FEAT-039, 공통 검사). Qwen(두 번째 판독) 값이 2등 이하 후보로 만든 값과 같으면 그 후보를 맨 앞에,
-    아니면 조각 하나라도 1·2등 확률 차이가 기준보다 작으면 확인 필요. 값은 바꾸지 않는다."""
+    """OCR 후보(FEAT-039, 공통 검사). Qwen(두 번째 판독) 값이 2등 이하 후보로 만든 값과 같으면 확인 필요로 보내고 그 후보를 맨 앞에.
+    1·2등 확률 차이는 checks.ocr_gap에 기록만 한다(확인 필요 사유 아님, 결정 65). 값은 바꾸지 않는다."""
     gaps = [g for g in map(ocr_gap, pieces) if g is not None]
     r = {**r, "checks": {**r["checks"], "ocr_gap": round(min(gaps), 4) if gaps else None}}
     alt = next((v for v in alternatives(pieces) if second and same_value(sp, v, second)), None)
@@ -359,8 +366,6 @@ def ocr_candidate_check(sp, r, pieces, second):
         cands = [alt] + [c for c in r.get("candidates", []) if c != alt]
         reason = r["reason"] if r["status"] == "review" and r["reason"] else R_OCR_QWEN     # 앞선 사유(형식 등)는 둔다
         return {**r, "status": "review", "reason": reason, "candidates": cands}
-    if gaps and min(gaps) < OCR_GAP_MIN:
-        return flag_review(r, R_OCR_GAP)
     return r
 
 
@@ -402,8 +407,8 @@ from Fuc.path_b_vlm.path_b_vlm import ask, garbled, load, with_ocr  # noqa: E402
 from Fuc.pdf_text.pdf_text import extract_text_layer  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
-from Fuc.hallucination_check.verify import OCR_GAP_MIN, R_ALIGN, R_CONF, R_EDGE, R_OCR_GAP, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, zoom_second  # noqa: E402,F401
+from Fuc.hallucination_check.verify import R_ALIGN, R_CONF, R_EDGE, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, zoom_second  # noqa: E402,F401
 from Fuc.path_a_ocr.ctc_beam import alternatives, ocr_gap  # noqa: E402
-from Fuc.read_pipeline.engine_v2 import engine, read_fields_v2, read_unknown_v2  # noqa: E402
+from Fuc.redact.redact import line_parts, span_rects  # noqa: E402
 from Fuc.path_a_ocr.align import find_transform, to_page, warp  # noqa: E402
 from Fuc.path_a_ocr.box_read import CONF_MIN, SECOND_SCALE, box_pixels, read_box, read_box_info, strip_printed  # noqa: E402,F401

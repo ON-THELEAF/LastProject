@@ -103,8 +103,9 @@ def test_masked_copy_hides_values_in_image(tmp_path, ocr):
 
 def test_label_field_masks_all_13_digits_and_corp_label_needs_checksum():
     assert mask_value({"label": "주민등록번호", "value": "9013011234567"}, DEFAULT_MASK) == "901301*******"
-    assert mask_value({"label": "법인등록번호", "value": "110111-0005078"}, DEFAULT_MASK) == "110111-0005078"   # 검증 숫자 맞음
-    assert mask_value({"label": "법인등록번호", "value": "901231-1234567"}, DEFAULT_MASK) == "901231-*******"   # 맞지 않으면 가림
+    assert mask_value({"label": "법인등록번호", "value": "110111-0005078"}, DEFAULT_MASK) == "110111-0005078"
+    assert mask_value({"label": "법인등록번호", "value": "901231-1234567"}, DEFAULT_MASK) == "901231-1234567"   # 검증 숫자는 보지 않음(결정 64)
+    assert mask_value({"label": "대표자 주민등록번호", "value": "901231-1234567"}, DEFAULT_MASK) == "901231-*******"
 
 
 def test_piece_rects_uses_line_above_as_label_and_widens_cut():
