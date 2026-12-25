@@ -39,6 +39,34 @@ def test_edit_to_bad_number_needs_as_written():
     assert export.decide(f, "220-81-62517", "edited")["value"] == "220-81-62517"
 
 
+# ── 이름·주소 검사에 걸린 값도 형식 오류와 똑같이 (결정 77)
+STUCK = [F("후견인 성명", "김하늘 i", kind="name"), F("신청인 주소", "제주시연북로334105동805호")]
+
+
+def test_confirm_all_leaves_stuck_name_and_address():
+    fine = [F("성명", "김하늘", kind="name"), F("소재지", "제주시 연북로 334 105동 805호")]
+    out = export.decide_all({"fields": [fine[0], *STUCK, fine[1]]})["fields"]
+    assert [f["status"] for f in out] == ["confirmed", "review", "review", "confirmed"]
+    assert out[1:3] == STUCK
+
+
+@pytest.mark.parametrize("field,why", zip(STUCK, ["이름 뒤에 다른 글자가 붙음", "주소 숫자가 붙어 있음"]))
+def test_stuck_value_needs_as_written(field, why):
+    with pytest.raises(ValueError, match=f"{why}.*문서에 이렇게 적혀 있음"):
+        export.decide(field, field["value"], "confirmed")
+    ok = export.decide(field, field["value"], "confirmed", as_written=True)
+    last = ok["history"][-1]
+    assert (ok["status"], ok["value"], last["as_written"], last["problem"]) == ("confirmed", field["value"], True, why)
+
+
+@pytest.mark.parametrize("field,good", zip(STUCK, ["김하늘", "제주시 연북로 334 105동 805호"]))
+def test_edit_between_stuck_and_good_value(field, good):
+    fixed = export.decide(field, good, "edited")            # 올바르게 고치면 경고 없음
+    assert fixed["status"] == "edited" and "as_written" not in fixed["history"][-1]
+    with pytest.raises(ValueError):
+        export.decide({**field, "value": good}, field["value"], "edited")
+
+
 def test_history_keeps_every_decision():
     f = export.decide(F("성명", "김하놀", kind="name"), "김하늘", "edited")
     f = export.decide(f, "김하늘", "confirmed")

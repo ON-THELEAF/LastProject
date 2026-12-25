@@ -114,7 +114,7 @@ ADDR_STUCK = re.compile(r"[로길]\s*\d{5,}|\d{4,}\s*[동층]")
 
 
 def stuck_problem(spec, value):
-    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76) 또는 ''. 자동 확정만 막는다: format_problem에 넣으면 [전체 확정]·[승인]도 막힌다."""
+    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76) 또는 ''. 최종 저장 값으로 보므로 format_problem과 따로 둔다. [전체 확정]·[승인] 경고에도 쓴다(결정 77)."""
     if spec["kind"] == "name" and NAME_TAIL.search(value.strip()):
         return R_NAME
     if is_address(spec) and ADDR_STUCK.search(value):

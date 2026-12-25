@@ -65,7 +65,7 @@ svc = DesktopService(models)
 - 두 번째 판독이 실패하면(오류) 그 칸은 확인 필요(`reason`: "두 번째 판독 실패 — 확인하세요")로 와요.
 - 칸마다 `source_of_box`: `"상자"`(등록 양식의 칸 상자 자리에서 읽음 — 자동 확정은 이 칸만) · `"AI"`(Qwen이 OCR 글자를 근거로 값을 씀 — 늘 확인 필요). 화면은 칸 옆에 위치 출처를 보여 주세요(결정 50).
 - `candidates`: 확인 필요 칸에서 고를 값들. OCR 후보와 Qwen 값이 맞으면 그 후보가 맨 앞이에요(`reason`: "OCR 오독 의심(Qwen 불일치)"). **값을 자동으로 바꾸지 않아요** — 사용자가 고르면 바뀌어요(FEAT-039).
-- 확인 필요 사유(`reason`)에 새로 생긴 것: "OCR 오독 의심(Qwen 불일치)", "위치 출처 AI"(다른 검사를 모두 통과한 AI 칸), "날짜/금액 형식이 맞지 않음", "번호 검증 숫자가 맞지 않음"(사업자등록번호만), "이름 뒤에 다른 글자가 붙음", "주소 숫자가 붙어 있음"(둘 다 결정 76, 자동 확정만 막고 `value_problem` 경고에는 안 나옴), "새 양식 시험 기간(처음 5건)". 사유 이름은 기능명세서 FEAT-022와 같아요.
+- 확인 필요 사유(`reason`)에 새로 생긴 것: "OCR 오독 의심(Qwen 불일치)", "위치 출처 AI"(다른 검사를 모두 통과한 AI 칸), "날짜/금액 형식이 맞지 않음", "번호 검증 숫자가 맞지 않음"(사업자등록번호만), "이름 뒤에 다른 글자가 붙음", "주소 숫자가 붙어 있음"(둘 다 결정 76, `value_problem` 경고에도 나옴: 결정 77), "새 양식 시험 기간(처음 5건)". 사유 이름은 기능명세서 FEAT-022와 같아요.
 - `checks`의 `ocr_gap`(OCR 후보 1·2등 확률 차이)·`edge_over`·`glyph_h`·`ocr_cands`는 기록이에요. 화면에 쓰지 마세요.
 - `page_sizes`(쪽마다 `[w, h]`)·`page_words`(쪽마다 글자 줄)는 양식 등록 제안에 쓰는 값이에요.
 - 이미지 파일은 바로 세우고 긴 변을 1754px로 줄여 읽어요. `page_sizes`·`line_box`·`page_images`는 모두 줄인 쪽 기준이에요.
@@ -87,9 +87,9 @@ svc = DesktopService(models)
 |---|---|
 | `page_images(doc)` | 쪽 이미지 `[{"src": base64 JPEG, "w", "h"}]` |
 | `parse_value(kind, s)` | 직접 입력한 값 검사 → `(정리된 값, 오류 문구)` |
-| `value_problem(field, value)` | 빈 값·형식 오류면 그 이유, 아니면 `""` |
-| `decide(field, value, status, as_written=False)` | 칸 하나 판정한 새 dict(원본 그대로). 빈 값·형식 오류는 `as_written=True`("문서에 이렇게 적혀 있음")일 때만 되고 아니면 `ValueError`. 판정할 때마다 칸의 `history`에 `{at, action, before, after}`를 쌓아요(결정 72) |
-| `decide_all(doc)` | **[전체 확정]**: 확인 필요 칸을 보이는 값 그대로 확정한 새 문서. 빈 값·형식 오류 칸은 확인 필요로 남겨요 |
+| `value_problem(field, value)` | 빈 값·형식 오류·이름과 주소 검사(결정 76)에 걸리면 그 이유, 아니면 `""` |
+| `decide(field, value, status, as_written=False)` | 칸 하나 판정한 새 dict(원본 그대로). `value_problem`이 있는 값은 `as_written=True`("문서에 이렇게 적혀 있음")일 때만 되고 아니면 `ValueError`. 판정할 때마다 칸의 `history`에 `{at, action, before, after}`를 쌓아요(결정 72·77) |
+| `decide_all(doc)` | **[전체 확정]**: 확인 필요 칸을 보이는 값 그대로 확정한 새 문서. `value_problem`이 있는 칸은 확인 필요로 남겨요(결정 72·77) |
 | `reread(doc, form)` | 고른 양식으로 다시 읽기(`""`=양식 없음). 같은 결과 JSON에 덮어쓰고 `done` 소식으로 와요. 정렬된 상자 칸만 자동 확정, 인쇄 글자 위치가 없는 양식은 모두 확인 필요(결정 42·74) |
 | `form_names()` | 등록된 양식 이름 |
 | `unpicked()` / `save_unpicked(off)` | 양식마다 지난번에 뺀 칸 이름. 등록 양식만 기억해요 |

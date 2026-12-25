@@ -43,7 +43,7 @@ def test_bad_date_sends_to_review_without_changing_value():
     assert r["status"] == "review" and "날짜" in r["reason"] and r["value"] == "2026-02-30"   # 기존 clean()의 표기 정리만, 날짜를 고치지 않음
 
 
-# ── 이름에 붙은 글자·주소의 붙은 숫자(결정 76): 자동 확정만 막는다 ──
+# ── 이름에 붙은 글자·주소의 붙은 숫자(결정 76): 자동 확정을 막고, [전체 확정]·[승인]에서도 경고한다(결정 77) ──
 NAME, ADDR = {"label": "후견인 성명", "kind": "name"}, {"label": "신청인 주소", "kind": "text"}
 
 
@@ -62,7 +62,7 @@ def test_stuck_letters_or_digits_block_auto(spec, value, word):
     r = decide(spec, value, value, L([value]), path="A")
     assert r["status"] == ("review" if word else "auto") and r["reason"].startswith(word)
     assert r["value"] == value.strip()                  # 값은 고치지 않는다
-    assert value_problem(spec, value) == ""             # [전체 확정]·[승인]의 경고에는 넣지 않는다
+    assert value_problem(spec, value).startswith(word) and bool(value_problem(spec, value)) is bool(word)
 
 
 def test_stuck_address_is_judged_after_qwen_spacing():

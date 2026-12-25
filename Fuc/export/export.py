@@ -10,7 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import bridgedocs as bd
-from Fuc.hallucination_check.verify import format_problem
+from Fuc.hallucination_check.verify import format_problem, stuck_problem
 from Fuc.redact.redact import DEFAULT_MASK, mask_value
 
 FORMATS = ("xlsx", "csv", "txt")
@@ -42,10 +42,10 @@ def parse_value(kind: str, s: str) -> tuple[str | None, str]:
 
 
 def value_problem(field: dict, value: str) -> str:
-    """직원이 직접 봐야 하는 값이면 그 이유(빈 값·형식 오류), 아니면 ""(결정 72)."""
+    """직원이 직접 봐야 하는 값이면 그 이유(빈 값·형식 오류·이름과 주소 검사), 아니면 ""(결정 72·77)."""
     if (value or "").strip() in ("", "없음"):
         return "값이 비어 있어요"
-    return format_problem(field, value).replace(" — 확인하세요", "")
+    return (format_problem(field, value) or stuck_problem(field, value)).replace(" — 확인하세요", "")
 
 
 ACTIONS = {"confirmed": "승인", "edited": "수정"}
@@ -53,7 +53,7 @@ ACTIONS = {"confirmed": "승인", "edited": "수정"}
 
 def decide(field: dict, value: str, status: str, as_written: bool = False, action: str = "") -> dict:
     """칸 판정. 처음 읽은 값(read_value)과 되돌릴 값(orig)은 처음 한 번만, 변경 기록(history)은 판정할 때마다 쌓는다(FEAT-037).
-    형식이 틀리거나 빈 값은 직원이 '문서에 이렇게 적혀 있음'(as_written)을 고른 경우에만 확정한다.
+    value_problem이 있는 값은 직원이 '문서에 이렇게 적혀 있음'(as_written)을 고른 경우에만 확정한다.
     shortcut: 기록에 사용자가 없다, 로그인(FEAT-034)이 들어가면 넣는다."""
     problem = value_problem(field, value)
     if problem and not as_written:
@@ -65,7 +65,7 @@ def decide(field: dict, value: str, status: str, as_written: bool = False, actio
 
 
 def decide_all(doc: dict) -> dict:
-    """[전체 확정]: 확인 필요 칸을 보이는 값 그대로 확정한 새 문서. 빈 값과 형식 검사에 걸린 칸은 확인 필요로 남긴다(결정 72)."""
+    """[전체 확정]: 확인 필요 칸을 보이는 값 그대로 확정한 새 문서. value_problem이 있는 칸은 확인 필요로 남긴다(결정 72·77)."""
     return {**doc, "fields": [decide(f, f["value"], "confirmed", action="전체 확정")
                               if f["status"] == "review" and not value_problem(f, f["value"]) else f for f in doc["fields"]]}
 
