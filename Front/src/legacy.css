@@ -2,7 +2,7 @@
 
 @layer base {
   :root {
-    font-family: "Noto Sans KR Variable", "Noto Sans KR", sans-serif;
+    font-family: var(--font-family-body);
     color: #172033;
     background: #f7f9fc;
     font-synthesis: none;

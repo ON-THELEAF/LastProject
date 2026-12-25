@@ -75,7 +75,7 @@
 | NVIDIA cuDNN·cuBLAS 등 (pip 휠) | GPU 실행 | NVIDIA 소프트웨어 라이선스 | 재배포 조건 확인 필요 |
 | React 19 / Vite 8 / Tailwind CSS 4 / TypeScript 5 | 화면 | MIT (TypeScript는 Apache-2.0) | 가능 |
 | Astryx(@astryxdesign) 0.7.17 | 화면 부품 | MIT | 가능 |
-| Noto Sans KR (@fontsource) | 글꼴 | SIL OFL 1.1 | 가능(글꼴 단독 판매 금지) |
+| Pretendard 1.3.9 | 화면 글꼴(Front/src/fonts). 출처·전문은 THIRD_PARTY/Pretendard-SOURCE.txt·Pretendard-LICENSE | SIL OFL 1.1 | 가능(글꼴 단독 판매 금지) |
 | pypdfium2 5.14 | 가린 사본 쪽 이미지(Fuc/redact) | Apache-2.0 / BSD-3 | 가능 |
 | kordoc 4.25.22 | OCR 후보 빔 서치 파이썬 이식(Fuc/path_a_ocr/ctc_beam.py)·개인정보 찾기 규칙 참고(Fuc/redact). NOTICE·THIRD_PARTY/kordoc-LICENSE | MIT | 가능(출처 표시) |
 

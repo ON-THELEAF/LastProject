@@ -33,6 +33,7 @@ def find_browser():
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".woff2": "font/woff2"}      # 기본값은 octet-stream
     api = None      # web_api.Api (start_server가 넣음). None이면 화면 파일만 준다
 
     def log_message(self, *args):

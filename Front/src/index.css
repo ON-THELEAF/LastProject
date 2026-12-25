@@ -1,10 +1,18 @@
 @layer reset, theme, base, legacy, astryx-base, astryx-theme, components, utilities;
 
 @import "tailwindcss";
-@import "@fontsource-variable/noto-sans-kr";
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
 @import "./legacy.css" layer(legacy);
+
+/* 글꼴 이름을 쓰는 곳은 astryx-themes.ts 하나다(결정 87) */
+@font-face {
+  font-family: "Pretendard Variable";
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+  src: url("./fonts/PretendardVariable.woff2") format("woff2");
+}
 
 /* 쪽을 내려도 양식 이름과 쪽 넘기기는 보이게 */
 .docbar { position: sticky; top: 0; z-index: 1; padding: 4px 0; background: var(--color-background-surface, #fff); }

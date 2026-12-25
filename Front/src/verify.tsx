@@ -348,7 +348,7 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
         </LayoutContent>
       }
       end={
-        <LayoutPanel width={430} hasDivider padding={0} isScrollable={false} label="인식된 정보">
+        <LayoutPanel className="tabular-nums" width={430} hasDivider padding={0} isScrollable={false} label="인식된 정보">
           <Layout
             header={
               <LayoutHeader hasDivider padding={3}>

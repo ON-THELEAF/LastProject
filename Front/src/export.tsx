@@ -71,6 +71,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
             아래 표가 그대로 저장돼요. 주민등록번호·외국인등록번호 뒷자리는 가려서 저장해요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
           </Text>
           <Table
+            className="tabular-nums"
             data={rows.map((r, i) => ({ id: i, ...Object.fromEntries(r.map((v, c) => [`c${c}`, v ?? ""])) }))}
             columns={head.map((h, c) => ({ key: `c${c}`, header: String(h) }))}
             idKey="id"

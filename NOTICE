@@ -6,4 +6,8 @@ kordoc 4.25.22 — MIT License, Copyright (c) 2026 chrisryugj (https://github.co
   - Fuc/redact/redact.py: src/redact-rules.ts 의 찾기 규칙을 참고해 다시 씀
   라이선스: THIRD_PARTY/kordoc-LICENSE
 
+Pretendard 1.3.9 — SIL Open Font License 1.1, Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard)
+  - Front/src/fonts/PretendardVariable.woff2: 화면 글꼴, 원본 그대로
+  라이선스: THIRD_PARTY/Pretendard-LICENSE, 출처: THIRD_PARTY/Pretendard-SOURCE.txt
+
 함께 쓰는 라이브러리(코드는 옮기지 않음)와 라이선스는 README의 오픈소스 표에 있다.
