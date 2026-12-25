@@ -198,8 +198,14 @@ class Api:
     def propose_form(self, doc: dict) -> dict:
         return self.svc.propose_form(doc)
 
-    def box_printed(self, fields: list[dict], anchors: list[dict]) -> dict:
-        return self.svc.box_printed(fields, anchors)
+    def form_texts(self, fields: list[dict], anchors: list[dict]) -> dict:
+        return self.svc.form_texts(fields, anchors)
+
+    def form_list(self) -> list[dict]:
+        return self.svc.form_list()
+
+    def delete_form(self, name: str) -> None:
+        self.svc.delete_custom_type(name)
 
     def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
         return self.svc.register_form(name, fields, anchors, remove)

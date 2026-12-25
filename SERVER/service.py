@@ -180,7 +180,13 @@ class DesktopService:
     save_unpicked = staticmethod(storage.save_unpicked)
 
     propose_form = staticmethod(forms.propose_form)
-    box_printed = staticmethod(forms.box_printed)
+    form_texts = staticmethod(forms.form_texts)
+
+    @staticmethod
+    def form_list() -> list[dict]:
+        """등록한 양식 목록: 칸 수, 상자 있는 칸 수, 시험 기간에 남은 건수."""
+        return [{"name": n, "fields": len(f["fields"]), "boxed": sum("box" in x for x in f["fields"].values()), "trial_left": f["trial_left"]}
+                for n, f in storage.custom_forms().items()]
 
     @staticmethod
     def save_doc(doc: dict) -> None:

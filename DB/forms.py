@@ -114,33 +114,42 @@ def propose_form(doc):
     return {"name": doc.get("doc_name") or "", "fields": fields, "anchors": anchors}
 
 
-def box_printed(fields, anchors):
-    """칸 상자 안에 든 인쇄 글자 {칸 이름: [글자]}. 읽은 값에서 뺄 글자라서, 값이 섞여 있으면 화면에서 빼야 한다."""
-    boxes = {f["label"]: valid_box(f.get("box")) for f in fields}
-    found = {k: [a["text"] for a in anchors if _in_box(a, b)] for k, b in boxes.items() if b}
-    return {k: v for k, v in found.items() if v}
+def _kept(fields, anchors, remove=()):
+    """양식 파일에 남길 인쇄 글자. 상자가 있는 쪽 글자만: 안내 쪽은 제출 문서에 없을 때가 많아, 판별에 쓰면 제 양식을 못 찾는다."""
+    if not all(isinstance(a, dict) and isinstance(a.get("text"), str) and type(a.get("page")) is int
+               and all(type(a.get(k)) in (int, float) and 0 <= a[k] <= 1 for k in "xy") for a in anchors):
+        raise ValueError("인쇄 글자 위치가 잘못됐어요 — 등록을 처음부터 다시 하세요")
+    gone = {"", *(t.strip() for t in remove)}
+    used = {b["page"] for b in (valid_box(f.get("box")) for f in fields) if b}
+    return [{k: a[k] for k in ("text", "page", "x", "y")} for a in anchors
+            if a["text"].strip() not in gone and (not used or a["page"] in used)]
+
+
+def form_texts(fields, anchors, remove=()):
+    """양식 파일에 저장될 글자 {"texts": 판별·자리 맞추기 글자, "printed": {칸 이름: 상자 안 글자(읽은 값에서 뺀다)}}.
+    값이 섞여 있으면 화면에서 골라 빼야 한다. register_form이 이 결과를 그대로 저장한다."""
+    kept = _kept(fields, anchors, remove)
+    boxes = {f["label"].strip(): valid_box(f.get("box")) for f in fields}
+    found = {k: [a["text"] for a in kept if _in_box(a, b)] for k, b in boxes.items() if b}
+    return {"texts": list(dict.fromkeys(a["text"] for a in kept)), "printed": {k: v for k, v in found.items() if v}}
 
 
 def register_form(name, fields, anchors, remove=()):
     """새 양식 등록(빈 서식·등록 제안 공통, 결정 93). fields: [{"label", "kind", "box"?}], anchors: page_anchors 모양,
-    remove: 저장하지 않을 글자들. 판별용 글자(words)와 상자 안 인쇄 글자(printed)는 anchors에서 구한다. 늘 시험 기간으로 시작한다."""
-    if not all(isinstance(a, dict) and isinstance(a.get("text"), str) and type(a.get("page")) is int
-               and all(type(a.get(k)) in (int, float) and 0 <= a[k] <= 1 for k in "xy") for a in anchors):
-        raise ValueError("인쇄 글자 위치가 잘못됐어요 — 등록을 처음부터 다시 하세요")
-    gone = {t.strip() for t in remove}
-    anchors = [{k: a[k] for k in ("text", "page", "x", "y")} for a in anchors if a["text"].strip() and a["text"].strip() not in gone]
-    if not anchors:
+    remove: 저장하지 않을 글자들. 늘 시험 기간으로 시작한다."""
+    blank = next((i for i, f in enumerate(fields, 1) if not f["label"].strip()), None)
+    if blank:
+        raise ValueError(f"{blank}번째 칸의 이름을 적으세요")
+    kept, texts = _kept(fields, anchors, remove), form_texts(fields, anchors, remove)
+    if not kept:
         raise ValueError("서식에서 인쇄 글자를 찾지 못했어요 — 글자가 또렷한 파일로 다시 하세요")
     fields = [{**f, "label": f["label"].strip()} for f in fields]
     boxes = {f["label"]: f["box"] for f in fields if f.get("box") is not None}
-    used = sorted({b["page"] for b in map(valid_box, boxes.values()) if b})
-    if used:        # 상자가 있는 쪽 글자만: 안내 쪽은 제출 문서에 없을 때가 많아, 판별에 쓰면 제 양식을 못 찾는다
-        anchors = [a for a in anchors if a["page"] in used]
-    for page in used:
-        if usable_anchors(anchors, page) < ALIGN_MIN:
+    for page in sorted({b["page"] for b in map(valid_box, boxes.values()) if b}):
+        if usable_anchors(kept, page) < ALIGN_MIN:
             raise ValueError(f"{page}쪽에 자리를 맞출 인쇄 글자가 모자라요({ALIGN_MIN}개 이상 필요) — 빈 서식으로 등록하거나 뺀 글자를 줄이세요")
     return save_custom_type(name, [f["label"] for f in fields], {f["label"]: f.get("kind") for f in fields}, boxes=boxes,
-                            words=list(dict.fromkeys(a["text"] for a in anchors)), printed=box_printed(fields, anchors), anchors=anchors, trial=True)
+                            words=texts["texts"], printed=texts["printed"], anchors=kept, trial=True)
 
 
 def question(spec):

@@ -174,9 +174,32 @@ def test_proposal_needs_positions(api):
         api.propose_form({k: v for k, v in DOC.items() if k != "page_anchors"})
 
 
-def test_printed_preview_matches_what_is_saved(api):
-    fields = [field(box=BOX), field("생년월일")]
-    assert api.box_printed(fields, [*TITLE, SIGN]) == {"성명": ["(서명 또는 인)"]}
+@pytest.mark.parametrize("remove", [[], ["성명"]])
+def test_preview_is_exactly_what_is_saved(api, remove):
+    """화면의 '저장할 글자' 목록 = 양식 파일에 남는 글자(상자가 없는 2쪽 글자는 둘 다 없음)."""
+    guide = [a(f"안내 {i}번", .1, .1 * i, 2) for i in range(9)]
+    fields, anchors = [field(box=BOX), field("생년월일")], [*TITLE, a("접수번호", .1, .9), *guide, SIGN, SIGN]
+    seen = api.form_texts(fields, anchors)
+    assert seen == {"texts": [x["text"] for x in [*TITLE, a("접수번호", .1, .9), SIGN]], "printed": {"성명": ["(서명 또는 인)", "(서명 또는 인)"]}}
+    api.register_form("위임장", fields, anchors, remove)
+    assert saved()["words"] == [t for t in seen["texts"] if t not in remove]
+    assert saved()["fields"][0]["printed"] == seen["printed"]["성명"]
+
+
+def test_field_without_name_is_refused(api):
+    with pytest.raises(ValueError, match="2번째 칸의 이름"):
+        api.register_form("위임장", [field(), field(" ", box=BOX)], TITLE)
+    assert not storage.custom_path().exists()
+
+
+def test_form_list_and_delete(api):
+    api.register_form("위임장", [field(box=BOX), field("생년월일")], TITLE)
+    storage.save_custom_type("예전 양식", ["성명"])
+    assert api.form_list() == [{"name": "위임장", "fields": 2, "boxed": 1, "trial_left": 5}, {"name": "예전 양식", "fields": 1, "boxed": 0, "trial_left": 0}]
+    api.delete_form("위임장")
+    assert [f["name"] for f in api.form_list()] == ["예전 양식"]
+    with pytest.raises(ValueError, match="없어요"):
+        api.delete_form("위임장")
 
 
 def test_reading_result_carries_positions(monkeypatch):
