@@ -17,6 +17,9 @@ RRN_RE = re.compile(rf"(?<!\d)(\d{{6}})(\s*{SEP}?\s*)(\d{{7}})(?!\d)")
 PHONE_RE = re.compile(r"(?<!\d)(01[016789]|02|0[3-6][1-5]|070|050\d)(\)?[-.\s]?)(\d{3,4})([-.\s]?)(\d{4})(?!\d)")
 ACCOUNT_RE = re.compile(r"(?<![\d-])\d[\d\s-]{8,}\d(?![\d-])")
 ACCOUNT_BARE_RE = re.compile(r"(?<![\d-])\d{2,6}(?:-\d{2,7}){1,3}(?![\d-])")
+RRN_LABEL_RE = re.compile(r"(주민|외국인)등록번호")
+RRN_EXACT_RE = re.compile(r"[0-9]{6}-[0-9]{7}")
+HIDDEN = "*******"   # 값 전체를 가릴 때. 길이가 늘 같아야 몇 자리로 읽었는지 드러나지 않는다
 CORP_LABEL_RE = re.compile(r"법인등록번호[:：]?$")   # 번호 바로 앞(띄어쓰기 무시)이 이 라벨일 때만 법인등록번호로 본다
 
 
@@ -80,8 +83,13 @@ def mask_text(text, opts, context=""):
 
 
 def mask_value(field, opts):
-    """내보낼 칸 값 하나. 칸 이름을 문맥으로 쓴다(계좌번호 칸, 법인등록번호 칸)."""
-    return mask_text(str(field.get("value") or ""), opts, field.get("label", ""))[0]
+    """내보낼 칸 값 하나. 칸 이름을 문맥으로 쓴다(계좌번호 칸, 법인등록번호 칸).
+    주민·외국인등록번호 칸은 값이 정확히 6자리-7자리가 아니면 잘못 읽은 번호로 보고 값 전체를 가린다(결정 56)."""
+    value, label = str(field.get("value") or ""), field.get("label", "")
+    if (opts.get("rrn") and value.strip() and RRN_LABEL_RE.search(re.sub(r"\s", "", label))
+            and not RRN_EXACT_RE.fullmatch(value)):
+        return HIDDEN
+    return mask_text(value, opts, label)[0]
 
 
 def _page_images(paths):

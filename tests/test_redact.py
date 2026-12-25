@@ -6,6 +6,9 @@ import pytest
 from Fuc.redact.redact import DEFAULT_MASK, mask_text, mask_value
 
 ALL = {"rrn": True, "phone": True, "account": True}
+HIDDEN = "*******"      # 값 전체를 가린 모양(자릿수가 드러나지 않게 길이가 늘 같다)
+BAD_RRN = ["85021.7-2345678", "850217=2345678", "85:0217-2345678", "85027-2345678", "8502170-2345678",
+           "850217-23456789", "8502172345678", "850217－2345678", "850217-2345678 850217", "８５０２１７-2345678"]
 
 
 @pytest.mark.parametrize("text,opts,want", [
@@ -50,6 +53,41 @@ def test_export_masks_value_and_first_read_columns(tmp_path):
     (p2,) = export.export_files([doc], ["txt"], tmp_path / "raw", mask={"rrn": False, "phone": False, "account": False})
     assert "900101-1234567" in p2.read_text(encoding="utf-8")
     assert doc["fields"][0]["value"] == "900101-1234567"      # 확인 화면 값은 그대로
+
+
+@pytest.mark.parametrize("label", ["주민등록번호", "외국인등록번호", "대리인 주민 등록 번호", "주민등록번호(법인등록번호)"])
+@pytest.mark.parametrize("value", BAD_RRN)
+def test_misread_rrn_is_hidden_whole(label, value):
+    """주민·외국인등록번호 칸은 정확한 6자리-7자리가 아니면 값 전체를 가린다(결정 56 '애매하면 가린다')."""
+    f = {"label": label, "value": value}
+    assert mask_value(f, DEFAULT_MASK) == HIDDEN
+    assert mask_value(f, {**DEFAULT_MASK, "rrn": False}) == value        # 옵션을 끄면 가리지 않는다
+
+
+def test_rrn_label_keeps_exact_and_empty_values():
+    for label in ("주민등록번호", "외국인등록번호"):
+        assert mask_value({"label": label, "value": "850217-2345678"}, DEFAULT_MASK) == "850217-*******"
+        assert mask_value({"label": label, "value": ""}, DEFAULT_MASK) == ""
+        assert mask_value({"label": label, "value": None}, DEFAULT_MASK) == ""
+
+
+@pytest.mark.parametrize("value", BAD_RRN)
+def test_misread_rrn_never_reaches_table_or_files(tmp_path, value):
+    """표와 저장 파일 세 형식 모두: 읽은 값 그대로인 칸, 직원이 고친 칸(처음 읽은 값에 남음), 직원이 그대로 확정한 칸."""
+    from Fuc.export import export
+    raw = {"label": "주민등록번호", "kind": "number", "value": value, "status": "review", "reason": "", "page": 1}
+    edited = export.decide({**raw, "label": "대리인 주민등록번호"}, "850217-2345678", "edited")
+    kept = export.decide({**raw, "label": "외국인등록번호"}, value, "confirmed", as_written=True)
+    doc = {"source": ["a.pdf"], "doc_name": "위임장", "fields": [raw, edited, kept]}
+    want = [(HIDDEN, HIDDEN), ("850217-*******", HIDDEN), (HIDDEN, HIDDEN)]
+    tables = {"표": export.export_rows([doc])}
+    for p in export.export_files([doc], ["xlsx", "csv", "txt"], tmp_path / "out", force=True):
+        tables[p.suffix] = export.read_rows(p)
+    assert set(tables) == {"표", ".xlsx", ".csv", ".txt"}
+    for name, rows in tables.items():
+        assert [(r[3], r[5]) for r in rows[1:]] == want, name
+        assert "2345678" not in str(rows) and value not in str(rows), name
+    assert doc["fields"][0]["value"] == value and edited["read_value"] == value     # 확인 화면·결과 JSON 값은 그대로
 
 
 SECRET = ["위 임 장", "성명: 홍길동", "주민등록번호: 900101-1234567", "연락처: 010-1234-5678", "주소: 서울시 중구 세종대로 110"]
@@ -102,7 +140,7 @@ def test_masked_copy_hides_values_in_image(tmp_path, ocr):
 
 
 def test_label_field_masks_all_13_digits_and_corp_label_needs_checksum():
-    assert mask_value({"label": "주민등록번호", "value": "9013011234567"}, DEFAULT_MASK) == "901301*******"
+    assert mask_value({"label": "주민등록번호", "value": "9013011234567"}, DEFAULT_MASK) == HIDDEN   # '-'가 없으면 정확한 모양이 아님
     assert mask_value({"label": "법인등록번호", "value": "110111-0005078"}, DEFAULT_MASK) == "110111-0005078"
     assert mask_value({"label": "법인등록번호", "value": "901231-1234567"}, DEFAULT_MASK) == "901231-1234567"   # 검증 숫자는 보지 않음(결정 64)
     assert mask_value({"label": "대표자 주민등록번호", "value": "901231-1234567"}, DEFAULT_MASK) == "901231-*******"
