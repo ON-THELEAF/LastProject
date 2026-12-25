@@ -39,13 +39,16 @@ def test_new_form_trial_counts_five_clean_docs_and_resets_on_edit(store):
     from DB import storage
     storage.save_custom_type("임대차 확인서", ["성명"], words=["임대차 확인서"], trial=True)
     assert storage.custom_forms()["임대차 확인서"]["trial_left"] == 5
-    for _ in range(3):
-        storage.count_trial("임대차 확인서", edited=False)
+    docs = [store.with_name(f"{i}.png") for i in range(9)]
+    for f in docs:
+        f.write_text(f.name)
+    for f in docs[:3]:
+        storage.count_trial("임대차 확인서", [f], {}, True)
     assert storage.custom_forms()["임대차 확인서"]["trial_left"] == 2
-    storage.count_trial("임대차 확인서", edited=True)          # 고친 칸이 있으면 다음 5건을 다시 센다
+    storage.count_trial("임대차 확인서", [docs[3]], {"성명": 1}, True)          # 고친 칸이 있으면 다음 5건을 다시 센다
     assert storage.custom_forms()["임대차 확인서"]["trial_left"] == 5
-    for _ in range(5):
-        storage.count_trial("임대차 확인서", edited=False)
+    for f in docs[4:]:
+        storage.count_trial("임대차 확인서", [f], {}, True)
     assert storage.custom_forms()["임대차 확인서"]["trial_left"] == 0
     assert "trial_left" not in json.loads(store.read_text(encoding="utf-8"))["임대차 확인서"]
 
@@ -62,7 +65,8 @@ def test_export_counts_trial_once_per_doc(store, tmp_path, monkeypatch):
     from DB import storage
     from service import DesktopService
     storage.save_custom_type("임대차 확인서", ["성명"], words=["임대차 확인서"], trial=True)
-    doc = {"source": ["a.pdf"], "doc_name": "임대차 확인서", "fields": [
+    (tmp_path / "a.pdf").write_text("원본")
+    doc = {"source": ["a.pdf"], "files": [str(tmp_path / "a.pdf")], "doc_name": "임대차 확인서", "fields": [
         {"label": "성명", "kind": "name", "value": "김하늘", "read_value": "김하늘", "status": "confirmed", "reason": "", "page": 1}]}
     svc = DesktopService.__new__(DesktopService)
     svc.export([doc], ["csv"], tmp_path / "o")

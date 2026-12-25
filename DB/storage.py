@@ -1,9 +1,14 @@
 """저장·불러오기: 새 문서 종류 목록(JSON)·워드 양식 폴더 위치·결과 JSON 다시 저장  (bridgedocs.py에서 나눔)"""
+import hashlib
 import json
+import logging
 import os
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]   # 프로젝트 맨 위
+log = logging.getLogger(__name__)
+_lock = threading.Lock()      # 양식 파일은 읽고 고쳐 쓰므로 한 번에 하나만(여러 직원이 동시에 저장)
 
 
 def custom_path():
@@ -55,18 +60,19 @@ def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=N
     labels = list(dict.fromkeys(str(x).strip() for x in labels if str(x).strip()))
     if not name or not labels:
         raise ValueError("문서 종류 이름과 칸을 하나 이상 정하세요")
-    current = _custom_raw(strict=True)
-    if name in current:
-        raise ValueError(f"'{name}'은 이미 있는 문서 종류예요")
-    kinds = kinds or {}
-    boxes = {k: b for k, b in ((k, valid_box(v)) for k, v in (boxes or {}).items()) if b}
-    printed = printed or {}
-    fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab)), **({"box": boxes[lab]} if lab in boxes else {}),
-               **({"printed": list(printed[lab])} if printed.get(lab) else {})} for lab in labels]
-    words = [str(w) for w in words or [] if str(w).strip()]
-    entry = {"fields": fields, "words": words, **({"anchors": list(anchors)} if anchors else {}),
-             **({"trial_left": TRIAL_DOCS} if trial else {})}
-    _write({**current, name: entry if words or anchors or trial else fields})
+    with _lock:
+        current = _custom_raw(strict=True)
+        if name in current:
+            raise ValueError(f"'{name}'은 이미 있는 문서 종류예요")
+        kinds = kinds or {}
+        boxes = {k: b for k, b in ((k, valid_box(v)) for k, v in (boxes or {}).items()) if b}
+        printed = printed or {}
+        fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab)), **({"box": boxes[lab]} if lab in boxes else {}),
+                   **({"printed": list(printed[lab])} if printed.get(lab) else {})} for lab in labels]
+        words = [str(w) for w in words or [] if str(w).strip()]
+        entry = {"fields": fields, "words": words, **({"anchors": list(anchors)} if anchors else {}),
+                 **({"trial_left": TRIAL_DOCS} if trial else {})}
+        _write({**current, name: entry if words or anchors or trial else fields})
     return custom_types()
 
 
@@ -78,15 +84,31 @@ def _write(data, p=None):
     os.replace(tmp, p)      # 읽는 쪽이 반쯤 쓴 파일을 보지 않게
 
 
-def count_trial(name, edited):
-    """시험 기간 양식의 문서 하나를 다 확인했을 때. 고친 칸이 있으면 다시 TRIAL_DOCS건부터, 없으면 하나 줄인다(0이 되면 기록을 지움)."""
-    data = _custom_raw(strict=True)
-    v = data.get(name)
-    if not isinstance(v, dict) or not v.get("trial_left"):
-        return
-    left = TRIAL_DOCS if edited else v["trial_left"] - 1
-    entry = {k: x for k, x in v.items() if k != "trial_left"}
-    _write({**data, name: {**entry, "trial_left": left} if left > 0 else entry})
+def count_trial(name, paths, edits, done):
+    """시험 기간 양식(SPEC-020)의 문서를 저장했을 때 센다(결정 92). 다 확인했고(done) 고친 칸이 없는 새 문서면 하나 줄이고(0이면 끝),
+    고친 칸이 있으면 다시 TRIAL_DOCS건부터. paths: 원본 파일들, edits: {고친 칸 이름: 고친 횟수}.
+    한 번 센 문서는 원본 파일의 해시로 알아본다(trial_docs). 그 문서를 나중에 더 고치면 시험 기간이 끝났어도 다시 시작한다.
+    shortcut: 같은 종이를 다시 스캔하면 다른 문서로 센다, 다시 스캔한 것까지 막으려면 읽은 값을 비교한다."""
+    with _lock:
+        data = _custom_raw(strict=True)
+        v = data.get(name)
+        if not isinstance(v, dict) or not (v.get("trial_left") or v.get("trial_docs")):
+            return
+        try:
+            files = [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths]
+        except OSError as err:      # 어느 문서인지 모르면 줄이지 않는다
+            log.warning("원본 파일을 읽지 못해 시험 기간에 세지 않음 %s: %s", name, err)
+            files = []
+        seen = v.get("trial_docs", [])
+        same = [d for d in seen if set(d["files"]) & set(files)]
+        if not same and not v.get("trial_left"):
+            return
+        fixed = any(n > max((d["edits"].get(k, 0) for d in same), default=0) for k, n in edits.items())
+        if not fixed and (same or not done or not files):
+            return
+        left = TRIAL_DOCS if fixed else v["trial_left"] - 1
+        entry = {**{k: x for k, x in v.items() if k != "trial_left"}, "trial_docs": [*seen, {"files": files, "edits": edits}]}
+        _write({**data, name: {**entry, "trial_left": left} if left > 0 else entry})
 
 
 def _picks_path():
@@ -110,11 +132,12 @@ def save_unpicked(off):
 
 def delete_custom_type(name):
     """확정해 둔 새 문서 종류를 지운다(다음부터는 처음 보는 종류로 읽음)."""
-    data = _custom_raw(strict=True)
-    if name not in data:
-        raise ValueError(f"'{name}' 문서 종류가 없어요")
-    del data[name]
-    _write(data)
+    with _lock:
+        data = _custom_raw(strict=True)
+        if name not in data:
+            raise ValueError(f"'{name}' 문서 종류가 없어요")
+        del data[name]
+        _write(data)
     return custom_types()
 
 

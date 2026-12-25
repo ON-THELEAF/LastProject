@@ -210,24 +210,24 @@ class DesktopService:
         mask: 개인정보 가리기 {"rrn","phone","account"}(없으면 주민번호 뒷자리만, FEAT-040).
         shape: "doc" 문서당 한 줄 · "field" 칸당 한 줄(결정 88)."""
         out = export.export_files(docs, kinds, path_stem, append, sep=sep, force=force, only=only, mask=mask, shape=shape)
-        self._count_trials(docs)
+        self.count_trials(docs)
         return out
 
-    @classmethod
-    def _count_trials(cls, docs: list[dict]) -> None:
-        """내보낸 문서 중 시험 기간 양식(SPEC-020) 문서를 한 번씩 센다. 고친 칸(처음 읽은 값과 다름)이 있으면 다시 5건부터."""
-        trial = {k for k, v in bd.custom_forms().items() if v.get("trial_left")}
-        for d in docs:
-            if d.get("doc_name") in trial and not d.get("trial_counted") and not d.get("new_type"):   # 양식을 만든 문서는 세지 않음
-                edited = any(f.get("read_value", f["value"]) != f["value"] for f in d["fields"])
-                try:
-                    bd.count_trial(d["doc_name"], edited)
-                except (OSError, ValueError) as err:    # 파일은 이미 내보냈다: 세지 못한 것만 남기고 넘어간다
-                    log.warning("새 양식 시험 기간을 세지 못함 %s: %s", d["doc_name"], err)
-                    continue
-                d["trial_counted"] = True       # 같은 문서를 다시 내보내도 한 번만(결과 JSON에도 남김)
-                if d.get("json_path"):
-                    cls.save_doc(d)
+    @staticmethod
+    def count_trials(docs: list[dict]) -> None:
+        """내보낸 문서들을 새 양식 시험 기간(SPEC-020)에 센다. 양식을 만든 문서(new_type)는 세지 않는다."""
+        def fixed(f):
+            return f.get("read_value", f["value"]) != f["value"]
+        for d in sorted(docs, key=lambda d: any(map(fixed, d["fields"]))):      # 고친 문서를 마지막에: 같이 저장한 문서로 줄어들지 않게
+            if d.get("new_type"):
+                continue
+            edits = {f["label"]: max(1, sum(h["before"] != h["after"] for h in f.get("history", [])))
+                     for f in d["fields"] if fixed(f)}
+            done = all(f["status"] in ("confirmed", "edited") for f in d["fields"])     # 자동 확정 칸은 직원이 본 칸이 아니다
+            try:
+                bd.count_trial(d.get("doc_name"), d.get("files", []), edits, done)
+            except (OSError, ValueError) as err:    # 파일은 이미 내보냈다: 세지 못한 것만 남기고 넘어간다
+                log.warning("새 양식 시험 기간을 세지 못함 %s: %s", d.get("doc_name"), err)
 
     @staticmethod
     def field_labels(docs: list[dict]) -> list[str]:

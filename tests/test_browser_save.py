@@ -142,6 +142,8 @@ def test_rereading_doc_is_refused_until_done(site, docs, monkeypatch):
 def test_trial_is_counted_only_when_screen_says_saved(site, docs):
     site("export_file", body(site, docs))
     assert left() == 5
+    (site.root / "a.png").write_text("원본")
+    docs = [{**docs[0], "files": [str(site.root / "a.png")], "fields": [{**f, "status": "confirmed"} for f in docs[0]["fields"]]}]
     r, data = site("exported", {"docs": docs})
     assert json.loads(data) == {"ok": None} and left() == 4
 

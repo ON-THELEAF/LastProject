@@ -206,8 +206,8 @@ class Api:
     def exported(self, docs: list[dict]) -> None:
         """브라우저가 저장을 끝냈다고 알림: 이때 시험 기간을 센다(취소·실패하면 부르지 않음)."""
         for d in docs:
-            self._check_result_path(d)       # 센 문서는 결과 JSON에도 적는다
-        self.svc._count_trials(docs)
+            self._check_result_path(d)       # 이 서버가 읽은 결과만 센다
+        self.svc.count_trials(docs)
 
     # ── 문서 관리(양식) ──
     def list_templates(self) -> list[dict]:
