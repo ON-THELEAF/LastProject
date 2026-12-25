@@ -20,6 +20,7 @@ export function useReaderStore() {
   const [progress, setProgress] = useState("");
   const [images, setImages] = useState<Record<string, PageImage[] | "loading">>({});
   const [rereading, setRereading] = useState<string[]>([]); // 양식을 바꿔 다시 읽는 문서(json_path)
+  const [queue, setQueue] = useState<string[]>([]); // 읽기를 맡긴 순서(문서의 첫 파일 경로). 끝난 것도 남으므로 아래 order로 걸러 쓴다
   const [unpicked, setUnpicked] = useState<Record<string, string[]>>({}); // 양식마다 지난번에 뺀 칸(FEAT-025)
   const remembered = useRef(unpicked); // 소식을 받는 타이머 안에서도 최신 값을 보게
   const since = useRef(0);
@@ -84,7 +85,11 @@ export function useReaderStore() {
       } else setFailed((f) => [...f, { name: e.name, reason: e.reason }]);
       setWaiting((w) => w.filter((x) => (e.files.length ? !e.files.includes(x.path) : !x.reading || x.name !== e.name)));
     }
-    if (e.type === "skipped") setWaiting((w) => w.map((x) => (e.files.includes(x.path) ? { ...x, reading: false } : x)));
+    if (e.type === "skipped") {
+      const old = latest.current.find((d) => d.files[0] === e.files[0]); // 다시 읽기를 취소함: 앞에서 읽은 결과를 그대로 둔다
+      if (old) setRereading((r) => r.filter((p) => p !== old.json_path));
+      setWaiting((w) => w.map((x) => (e.files.includes(x.path) ? { ...x, reading: false } : x)));
+    }
     if (e.type === "finished") setJobs((n) => n - 1);
   }
 
@@ -93,6 +98,7 @@ export function useReaderStore() {
     if (jobs) return;
     setProgress("");
     setRereading([]);
+    setQueue([]);
     setWaiting((w) => w.map((x) => ({ ...x, reading: false })));
   }, [jobs]);
 
@@ -129,6 +135,7 @@ export function useReaderStore() {
     try {
       await skipOld();
       await call("read_start", { files: [...first.keys()], separate: split });
+      setQueue((q) => [...q, ...new Set(first.values())]);
       // 읽는 순서대로 뒤에 붙인다(대기 순번)
       setWaiting((w) => [
         ...w.filter((x) => x.reading),
@@ -150,6 +157,7 @@ export function useReaderStore() {
       await skipOld();
       await saving.current; // 앞의 저장이 다시 읽은 결과를 덮어쓰지 않게
       await call("reread", { doc, form });
+      setQueue((q) => [...q.filter((p) => p !== doc.files[0]), doc.files[0]]);
       setJobs((n) => n + 1);
     } catch (err) {
       setRereading((r) => r.filter((p) => p !== doc.json_path));
@@ -184,8 +192,11 @@ export function useReaderStore() {
 
   // 문서나 고른 칸이 바뀔 때만 새 목록이 된다(진행 소식으로는 그대로): 내보내기 표가 이것으로 다시 부를지 정한다
   const ready = useMemo(() => docs.filter((d) => picked.includes(d.json_path)), [docs, picked]);
+  // 아직 끝나지 않은 문서를 읽는 순서대로: 맨 앞이 지금 읽는 문서(양식을 바꿔 다시 읽는 문서도 넣는다)
+  const order = queue.filter((p) => waiting.some((w) => w.reading && w.group === p) || docs.some((d) => d.files[0] === p && rereading.includes(d.json_path)));
   return {
     waiting,
+    order,
     failed,
     reading: jobs > 0,
     progress,

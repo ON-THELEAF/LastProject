@@ -21,8 +21,8 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
   const [groups, setGroups] = useState<string[][] | null>(null); // 확인받을 묶음(창이 열려 있을 때만)
   const [split, setSplit] = useState<string[]>([]); // 묶음을 푼 파일
   const [stopping, setStopping] = useState<{ path: string; name: string } | null>(null); // 취소를 물은 때 읽던 문서
-  const order = [...new Set(store.waiting.filter((w) => w.reading).map((w) => w.group))]; // 읽는 순서
-  const nameOf = (path: string) => store.waiting.find((w) => w.path === path)?.name ?? "";
+  const { order } = store;
+  const nameOf = (path: string) => store.waiting.find((w) => w.path === path)?.name ?? store.docs.find((d) => d.files[0] === path)?.source.join(", ") ?? "";
 
   const begin = async () => {
     try {
@@ -94,7 +94,7 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
               <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} endContent={<Badge variant="success" label="읽음" />} />
             ))}
             {docs.map((d) => (
-              <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} onClick={() => go("verify")} endContent={<Badge variant="success" label="확인 화면에 있음" />} />
+              <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} onClick={() => go("verify")} endContent={store.rereading.includes(d.json_path) ? <Badge variant="info" label="다시 읽는 중" /> : <Badge variant="success" label="확인 화면에 있음" />} />
             ))}
             {failed.map((f, i) => (
               <ListItem key={`${f.name}-${i}`} label={f.name} description={<Text type="supporting">{f.reason}</Text>} endContent={<Badge variant="error" label="읽지 못함" />} />
