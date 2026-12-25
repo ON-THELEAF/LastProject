@@ -42,7 +42,7 @@ def load_pages(paths):
     pages = []
     for p in map(Path, paths):
         if p.suffix.lower() == ".pdf":
-            pages += [render(pg)[0] for pg in pymupdf.open(p)]
+            pages += [render(pg)[0] for pg in pymupdf.open(stream=p.read_bytes(), filetype="pdf")]     # 파일을 잡고 있지 않게(깨진 PDF도 지울 수 있게)
         else:
             pages.append(open_image(p))
     return pages
@@ -89,7 +89,10 @@ def ocr_lines(ocr, img):
 
 def read_blank(paths, ocr):
     """빈 서식 파일 → (쪽 이미지 목록, 인쇄 글자 위치). PDF도 그림으로 읽는다: 나중에 올 스캔과 글자가 같은 모양으로 나뉘게."""
-    pages = load_pages(paths)
+    try:
+        pages = load_pages(paths)
+    except (RuntimeError, OSError, Image.DecompressionBombError) as err:
+        raise ValueError("서식 파일을 열 수 없어요 — 깨졌거나 암호가 걸린 파일이 아닌지 확인하세요") from err
     return pages, page_anchors([ocr_lines(ocr, pg) for pg in pages], [pg.size for pg in pages])
 
 

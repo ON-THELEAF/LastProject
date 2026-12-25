@@ -47,9 +47,22 @@ def test_blank_form_gives_pages_and_positions_and_leaves_no_file(api):
     assert not [p for p in web_api.UPLOADS.rglob("*") if p.is_file()]
 
 
+def test_blank_form_pdf_is_deleted_too(api):
+    """Windows는 열려 있는 파일을 지우지 못한다: PDF를 다 읽은 뒤 닫혀 있어야 한다."""
+    import pymupdf
+    pdf = pymupdf.open()
+    pdf.new_page(), pdf.new_page()
+    path = api.save_upload("a", "빈 서식.pdf", pdf.tobytes())
+    assert len(api.blank_form([path])["pages"]) == 2
+    broken = api.save_upload("a", "깨짐.pdf", b"%PDF-1.4 xx")
+    with pytest.raises(ValueError, match="열 수 없어요"):
+        api.blank_form([broken])
+    assert not [p for p in web_api.UPLOADS.rglob("*") if p.is_file()]
+
+
 def test_blank_form_removes_file_even_when_it_cannot_be_read(api):
     path = api.save_upload("a", "깨짐.png", b"xx")
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="열 수 없어요"):
         api.blank_form([path])
     assert not [p for p in web_api.UPLOADS.rglob("*") if p.is_file()]
 
