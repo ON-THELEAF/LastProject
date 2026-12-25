@@ -23,6 +23,7 @@ import bridgedocs as bd  # noqa: E402
 from DB import forms, storage  # noqa: E402
 from Fuc.export import export  # noqa: E402
 from Fuc.read_pipeline.read_pipeline import read_blank  # noqa: E402
+from Fuc.redact import redact  # noqa: E402
 from worker import Engine, ReadJob  # noqa: E402
 
 
@@ -207,6 +208,11 @@ class DesktopService:
     decide_all = staticmethod(export.decide_all)
     undo = staticmethod(export.undo)
     review_left = staticmethod(export.review_left)
+
+    def masked_copy(self, files: list[Path], mask: dict) -> tuple[bytes, int, list]:
+        """가린 사본(SPEC-019) → (PDF 내용, 칠한 곳 수, 그 PDF를 그린 쪽 그림). 디스크에 남기지 않는다."""
+        pdf, count = redact.masked_copy(files, mask, self.engine.get()[2])
+        return pdf, count, redact.pdf_images(pdf)
 
     json_folders = staticmethod(export.json_folders)
     read_rows = staticmethod(export.read_rows)

@@ -5,10 +5,22 @@
 src/redact-rules.ts 를 참고해 다시 썼다(코드를 옮기지 않음): '법인' 라벨이 있으면 주민번호로 보지 않기
 (여기서는 칸 이름이나 번호 바로 앞 라벨이 '법인등록번호'일 때만. 생년월일·검증 숫자는 보지 않음, 결정 56·64), 전화번호 가입자 번호가 모두 0이면 자리표시자로 보기.
 가린 사본은 pypdfium2(Apache-2.0)로 쪽을 그림으로 만들고 Pillow로 칠한 뒤 그림만 담은 PDF로 묶는다(PyMuPDF는 쓰지 않음)."""
+import io
 import re
 from pathlib import Path
 
 DEFAULT_MASK = {"rrn": True, "phone": False, "account": False}    # SPEC-018 기본값
+
+
+def check_mask(mask):
+    """화면이 보낸 가리기 선택 → 세 가지가 다 있는 선택. 없거나 빠진 것은 기본값, 모르는 이름이나 참·거짓이 아닌 값은 거절."""
+    if mask is None:
+        return DEFAULT_MASK
+    if not isinstance(mask, dict) or not mask.keys() <= DEFAULT_MASK.keys() or not all(type(v) is bool for v in mask.values()):
+        raise ValueError("가리기 선택이 잘못됐어요 — 화면을 다시 열어 주세요")
+    return {**DEFAULT_MASK, **mask}
+
+
 DPI = 150           # 읽을 때 쪽 그림과 같은 해상도(글자 조각 좌표가 이 기준)
 PAD = 2             # 칠하는 상자를 앞뒤로 넓히는 px
 
@@ -106,18 +118,23 @@ def mask_value(field, opts):
     return mask_text(value, opts, label)[0]
 
 
+def pdf_images(src):
+    """PDF(경로나 내용) → 쪽 그림(150dpi)."""
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(src)
+    try:
+        return [pdf[i].render(scale=DPI / 72).to_pil().convert("RGB") for i in range(len(pdf))]
+    finally:
+        pdf.close()
+
+
 def _page_images(paths):
     """원본 → 쪽 그림(PDF는 pypdfium2로 150dpi). 원본 파일은 읽기만 한다."""
-    import pypdfium2 as pdfium
     from Fuc.read_pipeline.read_pipeline import open_image
     out = []
     for p in map(Path, paths):
         if p.suffix.lower() == ".pdf":
-            pdf = pdfium.PdfDocument(p)
-            try:
-                out += [pdf[i].render(scale=DPI / 72).to_pil().convert("RGB") for i in range(len(pdf))]
-            finally:
-                pdf.close()
+            out += pdf_images(p)
         else:
             out.append(open_image(p))
     return out
@@ -226,17 +243,26 @@ def piece_rects(lines_list, routes, opts):
     return sorted(set(rects))
 
 
-def masked_copy(paths, out_path, opts, ocr):
-    """가린 사본(PDF, 그림만). 글자는 읽기와 같은 방법(PDF 안 글자 또는 OCR)으로 다시 얻는다.
-    → (만든 파일 경로, 칠한 곳 수). 칠한 곳이 있어도 화면은 늘 "사본을 직접 확인하세요"라고 알린다
+def masked_copy(paths, opts, ocr):
+    """가린 사본(PDF, 그림만). 글자는 읽기와 같은 방법(PDF 안 글자 또는 OCR)으로 다시 얻는다. 디스크에 쓰지 않는다.
+    → (PDF 내용, 칠한 곳 수). 칠한 곳이 있어도 화면은 늘 "사본을 직접 확인하세요"라고 알린다
     (OCR이 번호나 라벨을 못 읽은 자리는 칠하지 못한다, 결정 90)."""
     from PIL import ImageDraw
     import bridgedocs as bd
-    _, lines_list, routes = bd.read_pages([str(p) for p in paths], ocr, deskew=False)
+    read, lines_list, routes = bd.read_pages([str(p) for p in paths], ocr, deskew=False)
     images = _page_images(paths)
+    # 글자를 읽은 그림과 칠할 그림의 쪽 수나 크기가 다르면 엉뚱한 자리를 칠하거나 못 칠한 쪽이 남는다
+    if len(images) != len(read) or any(abs(a - b) > 2 for x, y in zip(images, read) for a, b in zip(x.size, y.size)):
+        raise ValueError("이 파일은 쪽 모양이 맞지 않아 사본을 만들 수 없어요")
     rects = piece_rects(lines_list, routes, opts)
     for pi, x0, y0, x1, y1 in rects:
         ImageDraw.Draw(images[pi]).rectangle([round(x0), round(y0), round(x1), round(y1)], fill="black")
-    out_path = Path(out_path)
-    images[0].save(out_path, "PDF", save_all=True, append_images=images[1:], resolution=DPI)
-    return out_path, len(rects)
+    out = io.BytesIO()
+    images[0].save(out, "PDF", save_all=True, append_images=images[1:], resolution=DPI)
+    return out.getvalue(), len(rects)
+
+
+def copy_name(source):
+    """가린 사본의 파일 이름. 원래 이름에 번호가 있으면 이름으로 새지 않게 쓰지 않는다(사람 이름은 가리지 않는다, 결정 95)."""
+    stem = re.sub(r"_p\d+$", "", Path(source).stem)
+    return "가린 사본.pdf" if find_spans(stem, dict.fromkeys(DEFAULT_MASK, True)) else f"{stem}_가림.pdf"

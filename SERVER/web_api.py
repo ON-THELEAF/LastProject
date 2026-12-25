@@ -4,6 +4,7 @@
 내보낸 엑셀은 내용(bytes)만 돌려주고 브라우저가 저장한다(결정 89).
 문서 만들기의 폴더 고르기만 아직 이 PC의 윈도 대화 상자(tkinter)를 띄운다.
 """
+import base64
 import html
 import os
 import re
@@ -12,10 +13,12 @@ import threading
 import uuid
 import zipfile
 from datetime import datetime
+from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 
+from Fuc.redact.redact import check_mask, copy_name
 from Fuc.view.view import image_payload
 
 UPLOADS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BridgeDocs" / "uploads"
@@ -178,18 +181,30 @@ class Api:
         self.svc.save_doc(doc)
 
     # ── 양식 등록(FEAT-038·SPEC-020). shortcut: 지금은 누구나 등록할 수 있다, 로그인(FEAT-034)이 들어가면 관리자만 ──
+    @staticmethod
+    def _uploaded(files: list[str]) -> list[Path]:
+        """화면이 보낸 경로 중 올린 파일만 연다(이 PC의 다른 파일을 열거나 지우지 못하게)."""
+        paths = [Path(f).resolve() for f in files]
+        if not paths or not all(p.is_relative_to(UPLOADS.resolve()) for p in paths):
+            raise ValueError("올린 파일만 쓸 수 있어요")
+        return paths
+
+    @contextmanager
+    def _ocr_alone(self, after: str):
+        """OCR을 읽기 작업과 같이 쓰지 않는다: 읽는 중이면 기다리지 않고 거절한다."""
+        if not self._read_lock.acquire(blocking=False):
+            raise ValueError(f"문서를 읽는 중이에요 — {after}")
+        try:
+            yield
+        finally:
+            self._read_lock.release()
+
     def blank_form(self, files: list[str]) -> dict:
         """올린 빈 서식 → {"pages": 쪽 이미지, "anchors": 인쇄 글자 위치}. 올린 파일은 읽자마자 지운다(성공·실패 모두)."""
-        paths = [Path(f).resolve() for f in files]
-        if not all(p.is_relative_to(UPLOADS.resolve()) for p in paths):
-            raise ValueError("올린 파일만 등록할 수 있어요")
+        paths = self._uploaded(files)
         try:
-            if not self._read_lock.acquire(blocking=False):     # OCR을 읽기 작업과 같이 쓰지 않는다
-                raise ValueError("문서를 읽는 중이에요 — 끝난 뒤 서식을 다시 넣어 주세요")
-            try:
+            with self._ocr_alone("끝난 뒤 서식을 다시 넣어 주세요"):
                 pages, anchors = self.svc.blank_form(paths)
-            finally:
-                self._read_lock.release()
         finally:
             for p in paths:
                 p.unlink(missing_ok=True)
@@ -216,13 +231,14 @@ class Api:
         return folders[0]
 
     # ── 내보내기 ──
-    def export_sheets(self, docs: list[dict], shape: str) -> list[dict]:
+    def export_sheets(self, docs: list[dict], shape: str, mask: dict | None = None) -> list[dict]:
         """엑셀에 저장될 시트들 그대로(머리줄 포함, 가릴 값은 가림). 내보내기 화면의 표(결정 73·88)."""
-        return self.svc.export_sheets(docs, shape)
+        return self.svc.export_sheets(docs, shape, check_mask(mask))
 
-    def export_file(self, docs: list[dict], shape: str, force: bool, seen: list[dict]) -> bytes:
+    def export_file(self, docs: list[dict], shape: str, force: bool, seen: list[dict], mask: dict | None = None) -> bytes:
         """저장할 엑셀 파일의 내용(결정 89). 파일은 직원의 브라우저가 저장하고 서버 디스크에는 남기지 않는다.
         seen: 화면이 보여 준 표(export_sheets의 답). 지금 만든 표와 다르면 저장하지 않는다(결정 73)."""
+        mask = check_mask(mask)
         if not docs:
             raise ValueError("내보낼 문서가 없어요 — 먼저 문서를 읽으세요")
         if any(d.get("json_path") in self.rereading for d in docs):
@@ -230,10 +246,25 @@ class Api:
         left = self.svc.review_left(docs)
         if left and not force:
             raise ValueError(f"남은 확인 {left}칸 — 다 끝내야 내보낼 수 있어요")
-        sheets = self.svc.export_sheets(docs, shape)
+        sheets = self.svc.export_sheets(docs, shape, mask)
         if sheets != seen:
             raise ValueError("화면의 표와 달라 저장하지 않았어요 — 내보내기 화면을 다시 열어 주세요")
         return self.svc.xlsx_bytes(sheets)
+
+    def masked_copy(self, doc: dict, mask: dict | None = None) -> dict:
+        """문서 하나의 가린 사본(SPEC-019, 결정 95) → {"name", "pdf": base64, "count": 칠한 곳 수, "pages": 그 PDF를 그린 쪽 그림}.
+        화면은 받은 pdf를 그대로 저장한다. 서버 디스크에는 남기지 않는다."""
+        mask = check_mask(mask)
+        if not any(mask.values()):
+            raise ValueError("가릴 것을 하나 이상 고르세요")
+        self._check_result_path(doc)
+        paths = self._uploaded(doc["files"])
+        if not all(p.is_file() for p in paths):
+            raise ValueError("원본 파일이 없어 사본을 만들 수 없어요 — 문서를 다시 넣어 읽어 주세요")
+        with self._ocr_alone("끝난 뒤 사본을 다시 만들어 주세요"):
+            pdf, count, pages = self.svc.masked_copy(paths, mask)
+        return {"name": copy_name(doc["source"][0]), "pdf": base64.b64encode(pdf).decode(), "count": count,
+                "pages": [image_payload(pg, 1240) for pg in pages]}
 
     def exported(self, docs: list[dict]) -> None:
         """브라우저가 저장을 끝냈다고 알림: 이때 시험 기간을 센다(취소·실패하면 부르지 않음)."""

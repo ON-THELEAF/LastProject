@@ -109,12 +109,12 @@ def test_masked_copy_has_no_text_layer_metadata_and_keeps_original(tmp_path):
     from Fuc.redact.redact import masked_copy
     src = _src(tmp_path)
     before = hashlib.sha256(src.read_bytes()).hexdigest()
-    out, n = masked_copy([src], tmp_path / "masked.pdf", ALL, ocr=None)
+    out, n = masked_copy([src], ALL, ocr=None)
     assert n >= 2                                                           # 가린 곳 수를 돌려준다(0이면 화면이 경고)
     assert hashlib.sha256(src.read_bytes()).hexdigest() == before          # 원본은 그대로
     pdf = pdfium.PdfDocument(out)
     assert all(pdf[i].get_textpage().count_chars() == 0 for i in range(len(pdf)))   # 글자 층 없음
-    meta = out.read_bytes()
+    meta = out
     assert b"\xec\x9b\x90\xeb\xb3\xb8" not in meta and "비밀".encode("utf-16-be") not in meta and b"pymupdf" not in meta.lower()
     assert all(v in ("", None) or "비밀" not in str(v) for v in pdf.get_metadata_dict().values())
 
@@ -131,7 +131,7 @@ def test_masked_copy_hides_values_in_image(tmp_path, ocr):
     import pypdfium2 as pdfium
     import bridgedocs as bd
     from Fuc.redact.redact import masked_copy
-    out, _ = masked_copy([_src(tmp_path)], tmp_path / "masked.pdf", ALL, ocr=None)
+    out, _ = masked_copy([_src(tmp_path)], ALL, ocr=None)
     img = pdfium.PdfDocument(out)[0].render(scale=150 / 72).to_pil()
     img.save(tmp_path / "m.png")
     text = " ".join(i["text"] for i in bd.ocr_items(ocr, tmp_path / "m.png")).replace(" ", "")

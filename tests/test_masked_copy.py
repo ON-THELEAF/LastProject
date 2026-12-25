@@ -132,7 +132,7 @@ def test_copy_pixels_are_black_and_original_is_untouched(tmp_path, monkeypatch, 
     before = hashlib.sha256(src.read_bytes()).hexdigest()
     items = [{**p, "cx": (p["x0"] + p["x1"]) / 2, "cy": 115} for p in (lab, val)]
     monkeypatch.setattr(bd, "read_pages", lambda *a, **k: ([img], [lines_xy(items)], ["ocr"]))
-    out, n = masked_copy([src], tmp_path / "m.pdf", DEFAULT_MASK, None)
+    out, n = masked_copy([src], DEFAULT_MASK, None)
     pdf = pdfium.PdfDocument(out)
     got = pdf[0].render(scale=150 / 72).to_pil().convert("L").resize(img.size)
     assert n and pdf[0].get_textpage().count_chars() == 0

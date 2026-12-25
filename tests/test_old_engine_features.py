@@ -54,7 +54,7 @@ def test_masked_copy_paints_rrn_on_old_engine(tmp_path):
     from conftest import make_pdf
     from Fuc.redact.redact import DEFAULT_MASK, masked_copy
     src = make_pdf(["주민등록표 등본", "성명: 김하늘", "주민등록번호: 900101-1234567"], tmp_path / "a.pdf")
-    out, n = masked_copy([src], tmp_path / "masked.pdf", DEFAULT_MASK, None)
+    out, n = masked_copy([src], DEFAULT_MASK, None)
     assert n == 1 and len(pdfium.PdfDocument(out)) == 1
     pdf = pdfium.PdfDocument(out)
     assert pdf[0].get_textpage().get_text_range().strip() == ""      # 그림만 담은 PDF(글자 없음)
