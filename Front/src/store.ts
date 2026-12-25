@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { call, DOCX_REJECT, READ_EXT, report, reviewCount, upload, type Doc, type Field, type PageImage } from "./api";
 
 type Waiting = { name: string; path: string; reading: boolean; group: string }; // group: 한 문서로 읽는 묶음의 첫 파일 경로
@@ -182,7 +182,8 @@ export function useReaderStore() {
     setPicked((p) => [...p, ...Object.keys(keep)]);
   };
 
-  const ready = docs.filter((d) => picked.includes(d.json_path));
+  // 문서나 고른 칸이 바뀔 때만 새 목록이 된다(진행 소식으로는 그대로): 내보내기 표가 이것으로 다시 부를지 정한다
+  const ready = useMemo(() => docs.filter((d) => picked.includes(d.json_path)), [docs, picked]);
   return {
     waiting,
     failed,

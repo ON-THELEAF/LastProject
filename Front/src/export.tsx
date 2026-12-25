@@ -9,7 +9,7 @@ import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call } from "./api";
+import { call, type Doc } from "./api";
 import type { ReaderStore } from "./store";
 import type { Go } from "./ui";
 
@@ -19,13 +19,22 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const { docs, left } = store;
-  const [lines, setLines] = useState<(string | number | null)[][]>([]); // 파일에 저장될 줄 그대로(가린 값 포함, 결정 73)
+  const [table, setTable] = useState<{ docs: Doc[]; lines: (string | number | null)[][] } | null>(null); // 파일에 저장될 줄 그대로(가린 값 포함, 결정 73)
   useEffect(() => {
-    call<(string | number | null)[][]>("export_rows", { docs }).then(setLines, (err) => setResult({ ok: false, text: String(err.message ?? err) }));
-  }, [docs.map((d) => d.json_path).join("|")]);
+    let stop = false; // 문서가 또 바뀌면 늦게 온 앞의 답은 버린다
+    setResult((r) => (r?.ok ? r : null));
+    call<(string | number | null)[][]>("export_rows", { docs }).then(
+      (lines) => !stop && setTable({ docs, lines }),
+      (err) => !stop && setResult({ ok: false, text: String(err.message ?? err) }),
+    );
+    return () => {
+      stop = true;
+    };
+  }, [docs]);
+  const lines = table?.docs === docs ? table.lines : null; // 지금 문서로 만든 표가 아니면 보여 주지도 저장하지도 않는다
   if (!docs.length) return <EmptyState title="내보낼 문서가 없어요" actions={<Button label="문서 읽기로 가기" variant="primary" onClick={() => go("reader")} />} />;
 
-  const [head = [], ...rows] = lines;
+  const [head = [], ...rows] = lines ?? [];
   const save = async () => {
     setAsking(false);
     setBusy(true);
@@ -52,7 +61,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
             </VStack>
             <HStack gap={2}>
               <Button label="확인 화면으로" onClick={() => go("verify")} />
-              <Button label="엑셀로 저장" variant="primary" isLoading={busy} onClick={() => (left ? setAsking(true) : save())} />
+              <Button label="엑셀로 저장" variant="primary" isLoading={busy} isDisabled={!lines} onClick={() => (left ? setAsking(true) : save())} />
             </HStack>
           </HStack>
           {result && <Banner status={result.ok ? "success" : "error"} title={result.ok ? "저장했어요" : "저장하지 못했어요"} description={result.text} />}
@@ -68,7 +77,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
         </VStack>
       </LayoutContent>
       <AlertDialog
-        isOpen={asking}
+        isOpen={asking && !!lines}
         onOpenChange={setAsking}
         title={`확인 필요 ${left}칸이 남아 있어요`}
         description="확인하지 않은 값도 그대로 엑셀에 들어가요. 그래도 내보낼까요?"
