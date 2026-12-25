@@ -35,7 +35,7 @@ def parse_value(kind: str, s: str) -> tuple[str | None, str]:
     if kind == "amount":
         return (re.search(r"[\d,]+", s, re.ASCII)[0], "") if re.fullmatch(r"\d[\d,]*\s*원?", s, re.ASCII) else (None, "금액은 숫자로 입력(쉼표 가능, 예: 100,000,000)")
     if kind == "flag":
-        return ("있음", "") if "있" in s else ("없음", "") if "없" in s else (None, "'있음' 또는 '없음'으로 입력")
+        return (None, "'있음' 또는 '없음'으로 입력") if cut_problem({"kind": kind}, s) else ("있음" if "있" in s else "없음", "")
     if kind == "name":
         return (s, "") if len(re.findall(r"[가-힣]", s)) >= 2 else (None, "이름은 한글 2자 이상")
     if kind == "number":

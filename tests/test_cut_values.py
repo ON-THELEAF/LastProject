@@ -4,8 +4,10 @@ import pytest
 from Fuc.export import export
 from Fuc.hallucination_check.verify import decide
 
-LABEL = {"amount": "보증금", "date": "시작일", "name": "성명"}
-WHY = {"amount": "금액 하나가 아님 — 확인하세요", "date": "날짜 하나가 아님 — 확인하세요", "name": "이름의 따옴표 밖에 글자가 있음 — 확인하세요"}
+LABEL = {"amount": "보증금", "date": "시작일", "name": "성명", "flag": "동의"}
+WHY = {"amount": "금액 하나가 아님 — 확인하세요", "date": "날짜 하나가 아님 — 확인하세요", "name": "이름의 따옴표 밖에 글자가 있음 — 확인하세요",
+       "flag": "있음·없음 말고 다른 글자가 있음 — 확인하세요"}
+ONE_DATE = {"2026-12-26까지": ["2026-12-26"], "음력 2026-12-26": ["2026-12-26"]}      # 날짜가 하나뿐이라 정리한 날짜도 고를 수 있는 것(결정 85)
 
 
 def judge(kind, first, second=None, label=None):
@@ -20,13 +22,14 @@ CUT = [("amount", v) for v in (
 ] + [("date", v) for v in (
     "2026.12.26 ~ 2027.12.25", "2026-12-26 또는 2027-01-01", "2026-12-26, 2027-01-01", "2026-12-261", "2026-12-26-3", "12026-12-26",
     "2026-12-26A", "2026-12-26까지", "음력 2026-12-26", "2026-12-26(2)", "March 12, 2025 - April 1, 2025")
-] + [("name", v) for v in ("한빛 '하늘' 상사", '주식회사 "한빛" 지점', "성명: 한빛 '하늘' 상사")]
+] + [("name", v) for v in ("한빛 '하늘' 상사", '주식회사 "한빛" 지점', "성명: 한빛 '하늘' 상사")
+] + [("flag", v) for v in ("있지 않음", "있음(2건)", "해당 없음 / 있음", "있음 없음", "없지 않음", "있음 아니오", "없는 것은 아니다", "해당 없음", "모름")]
 
 
 @pytest.mark.parametrize("kind,raw", CUT)
 def test_cut_value_is_review_and_keeps_what_was_read(kind, raw):
     r = judge(kind, raw)
-    assert (r["value"], r["status"], r["reason"], r["candidates"]) == (raw, "review", WHY[kind], [raw])
+    assert (r["value"], r["status"], r["reason"], r["candidates"]) == (raw, "review", WHY[kind], [raw, *ONE_DATE.get(raw, [])])
 
 
 @pytest.mark.parametrize("kind,raw,value", [
@@ -36,7 +39,8 @@ def test_cut_value_is_review_and_keeps_what_was_read(kind, raw):
     ("date", "2026-12-26 토요일", "2026-12-26"), ("date", "2026-12-26 14:30", "2026-12-26"), ("date", "2026년 12월 26일 오후 2시 30분", "2026-12-26"),
     ("date", "_2025_년_6_월_9_일", "2025-06-09"), ("date", "March 12, 2025", "2025-03-12"), ("date", "12th March 2025", "2025-03-12"),
     ("name", "김하늘", "김하늘"), ("name", "성명: 김하늘", "김하늘"), ("name", "김하늘 (인)", "김하늘"), ("name", '성명: "김하늘"', "김하늘"), ("name", "'김하늘' (인)", "김하늘"),
-    ("person", "Kim Haneul (F)", "Kim Haneul"), ("text", "답: 가나다", "가나다")])
+    ("person", "Kim Haneul (F)", "Kim Haneul"), ("text", "답: 가나다", "가나다"),
+    ("flag", "있음", "있음"), ("flag", "있음.", "있음")])
 def test_intended_cleaning_stays_auto(kind, raw, value):
     r = judge(kind, raw)
     assert (r["value"], r["status"], r["reason"]) == (value, "auto", "")
@@ -78,7 +82,7 @@ def test_bulk_confirm_leaves_it_and_approve_needs_as_written(kind, raw):
 
 
 REJECTED = [("amount", "오백만원"), ("amount", ","), ("amount", "1억 2,000만원"), ("date", "2026-12"), ("date", "2026-02-30"), ("date", "내일"), ("date", "2026.12.26 ~ 2027.12.25"),
-            ("number", "110-123-456789"), ("number", "1,234"), ("name", "Kim"), ("name", "김"), ("flag", "모름"),
+            ("number", "110-123-456789"), ("number", "1,234"), ("name", "Kim"), ("name", "김"), ("flag", "모름"), ("flag", "있지 않음"), ("flag", "있음 없음"),
             ("amount", ""), ("date", ""), ("number", ""), ("name", ""), ("flag", ""), ("text", "")]
 
 
@@ -116,3 +120,40 @@ def test_bad_format_and_cut_value_have_different_reasons(kind, raw, why):
     """형식이 틀린 값과 잘린 값의 사유는 다르다(사유 이름을 겹쳐 써서 앞의 문구가 바뀐 적이 있다)."""
     assert judge(kind, raw)["reason"] == why
     assert export.value_problem(field(kind, raw), raw) == why.replace(" — 확인하세요", "")
+
+
+@pytest.mark.parametrize("first,second,cands", [
+    ("홍길동2000.01.02", "홍길동 2000년 1월 2일", ["홍길동2000.01.02", "홍길동 2000년 1월 2일", "2000-01-02"]),
+    ("홍0.01.02", "홍길동2000.01.02", ["홍길동2000.01.02", "홍0.01.02", "2000-01-02"]),
+    ("홍길동2000.01.02", "홍길동2000.01.03", ["홍길동2000.01.02", "홍길동2000.01.03", "2000-01-02", "2000-01-03"]),
+    ("홍길동2000.01.02", "2000.01.02 ~ 2001.01.02", ["홍길동2000.01.02", "2000.01.02 ~ 2001.01.02", "2000-01-02"]),
+])
+def test_single_date_in_cut_text_is_offered_last(first, second, cands):
+    """결정 85: 값·상태·사유는 그대로이고, 하나뿐인 날짜만 후보 맨 뒤에 붙는다. 고르면 경고 없이 확정된다."""
+    r = judge("date", first, second)
+    assert (r["value"], r["status"], r["reason"], r["candidates"]) == (cands[0], "review", WHY["date"], cands)
+    f = field("date", r["value"])
+    assert export.decide_all({"fields": [f]})["fields"] == [f] and export.value_problem(f, "2000-01-02") == ""
+
+
+@pytest.mark.parametrize("raw", ["2026.12.26 ~ 2027.12.25", "2026-12-26, 2026-12-26", "2026-12-261", "2026-12-26-3", "2026-12-2 6", "홍길동2026-02-30", "홍길동2026-12-2O", "12026-12-26",
+                                 "26.12.25 ~ 2026.12.26", "2026-12-26(만 26세)"])
+def test_unclear_date_is_not_offered(raw):
+    assert judge("date", raw)["candidates"] == [raw]
+
+
+@pytest.mark.parametrize("raw", ["있습니다.", "있어요", "있다"])
+def test_flag_sentence_ending_is_not_other_text(raw):
+    r = judge("flag", raw)
+    assert r["value"] == "있음" and r["reason"] != WHY["flag"]
+
+
+def test_flag_none_stays_empty_reason_as_before():
+    assert (judge("flag", "없음")["value"], judge("flag", "없습니다")["reason"]) == ("없음", "값을 읽지 못함 — 확인하세요")
+    assert judge("flag", "", "있지 않음")["value"] == ""
+
+
+@pytest.mark.parametrize("first,second", [("있음", "있지 않음"), ("있지 않음", "있음")])
+def test_one_flag_reading_with_other_text_is_review(first, second):
+    r = judge("flag", first, second)
+    assert (r["value"], r["status"], r["reason"]) == ("있지 않음", "review", WHY["flag"])

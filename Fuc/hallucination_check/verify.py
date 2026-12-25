@@ -5,7 +5,7 @@ import os
 import re
 import unicodedata
 
-from Fuc.hallucination_check.hallucination_check import DATE_FORMS, format_ok, occurrences, squash
+from Fuc.hallucination_check.hallucination_check import DATE_FORMS, any_dates, format_ok, occurrences, squash
 from Fuc.scoring.scoring import clean, norm
 
 ZOOM_KINDS = ("name", "person", "number", "date")
@@ -27,6 +27,7 @@ R_ADDR = "주소 숫자가 붙어 있음 — 확인하세요"
 R_CUT_AMOUNT = "금액 하나가 아님 — 확인하세요"
 R_CUT_DATE = "날짜 하나가 아님 — 확인하세요"
 R_QUOTE = "이름의 따옴표 밖에 글자가 있음 — 확인하세요"
+R_FLAG = "있음·없음 말고 다른 글자가 있음 — 확인하세요"
 R_NUMBER = "숫자 칸에 다른 글자가 있음 — 확인하세요"
 R_OCR_QWEN = "OCR 오독 의심(Qwen 불일치) — 확인하세요"
 
@@ -133,8 +134,11 @@ AMOUNT_ONE = re.compile(r"금?\s*[₩￦\\]?\s*(" + _COMMA + rf"|({_COMMA}\s*억
 DATE_ONE = re.compile(rf"(\d{{4}}\s*[-./년\s]\s*\d{{1,2}}\s*[-./월\s]\s*\d{{1,2}}|{'|'.join(p.pattern for p, _ in DATE_FORMS)})\s*일?\s*\.?\s*{_WEEKDAY}?\s*({_CLOCK})?\s*\.?", re.ASCII | re.I)
 
 
+FLAG_ONE = re.compile(r"[있없](음|다|어요|습니다)\s*\.*")
+
+
 def cut_problem(spec, raw):
-    """clean이 뜻이 있는 글자를 떼어 내는 값이면 그 이유, 아니면 ''. 정리하기 전 글자로 본다(결정 82·83)."""
+    """clean이 뜻이 있는 글자를 떼어 내는 값이면 그 이유, 아니면 ''. 정리하기 전 글자로 본다(결정 82·83·86)."""
     kind, raw = spec["kind"], (raw or "").strip()
     if not raw:
         return ""
@@ -146,7 +150,20 @@ def cut_problem(spec, raw):
         return R_CUT_DATE if format_ok("date", clean("date", raw)) and not DATE_ONE.fullmatch(raw.replace("_", " ").strip()) else ""
     if kind == "name":      # 따옴표를 뺀 이름과 한글이 다르면 따옴표 밖이 떨어진 것
         return R_QUOTE if norm("name", clean("name", raw)) != norm("name", clean("name", re.sub(r"[\"“”'‘’]", "", raw))) else ""
+    if kind == "flag":
+        return "" if FLAG_ONE.fullmatch(raw) else R_FLAG
     return ""
+
+
+def single_date(raw):
+    """글자에 날짜가 정확히 하나면 그 날짜(2026-12-26 꼴), 아니면 ''(결정 85). 다른 숫자나 숫자에 붙은 영문자(O·l 오독)가 있으면 어디까지 날짜인지 알 수 없다."""
+    dates = any_dates(raw)
+    if len(dates) != 1 or re.search(r"\d[A-Za-z]|[A-Za-z]\d", raw):
+        return ""
+    y, m, d = dates[0][:3]
+    value = f"{y}-{m:02d}-{d:02d}"
+    numbers = sorted(int(n) for n in re.findall(r"\d+", raw))
+    return value if numbers in (sorted((y, m, d)), sorted((y, d))) and _real_date(value) else ""      # (y, d): 달을 영어로 쓴 날짜
 
 
 def stuck_problem(spec, value):
@@ -183,12 +200,12 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
     """칸 하나의 판정 -> {value, status('auto'|'review'), reason, checks{second, page}, candidates}."""
     kind = spec["kind"]
     value = clean(kind, first or "", spec)
-    empty = value.strip() in ("", "없음")
+    raws = [clean("", r).strip() for r in (first, second)]      # 종류별 정리를 하지 않은 글자
+    empty = value.strip() in ("", "없음") and not (kind == "flag" and cut_problem(spec, raws[0]))      # '없지 않음'은 빈 값이 아니다(결정 86)
     page = not empty and bool(occurrences(kind, value, lines or []))
     sec = False if second_failed or second is None or empty else same_value(spec, first, second)
     second_v = clean(kind, second, spec) if second else ""
     final = qwen_spacing(spec, value, second_v)      # 저장할 값. 아래 검사 중 stuck_problem만 이 값으로 본다
-    raws = [clean("", r).strip() for r in (first, second)]      # 종류별 정리를 하지 않은 글자
     cut = next((r for r in raws if cut_problem(spec, r)), "")
     if cut and not empty:
         final = cut      # 잘린 값 대신 읽은 글자 그대로: 직원이 잘린 줄 모르고 확정하지 않게(결정 82·83)
@@ -211,6 +228,7 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
     else:
         reason = ""
     review = bool(reason)
-    cands = list(dict.fromkeys(v for v in ((final, *raws) if cut else (final, second_v if format_ok(kind, second_v, spec) else "")) if v)) if review else []
+    dates = [single_date(r) for r in raws] if cut and kind == "date" else []
+    cands = list(dict.fromkeys(v for v in ((final, *raws, *dates) if cut else (final, second_v if format_ok(kind, second_v, spec) else "")) if v)) if review else []
     return {"value": final, "status": "review" if review else "auto", "reason": reason,
             "checks": {"second": sec, "page": page}, "candidates": cands}
