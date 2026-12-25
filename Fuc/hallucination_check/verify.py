@@ -24,8 +24,8 @@ R_AMOUNT = "금액 형식이 맞지 않음 — 확인하세요"
 R_CHECK = "번호 검증 숫자가 맞지 않음 — 확인하세요"
 R_NAME = "이름 뒤에 다른 글자가 붙음 — 확인하세요"
 R_ADDR = "주소 숫자가 붙어 있음 — 확인하세요"
-R_AMOUNT = "금액 하나가 아님 — 확인하세요"
-R_DATE = "날짜 하나가 아님 — 확인하세요"
+R_CUT_AMOUNT = "금액 하나가 아님 — 확인하세요"
+R_CUT_DATE = "날짜 하나가 아님 — 확인하세요"
 R_QUOTE = "이름의 따옴표 밖에 글자가 있음 — 확인하세요"
 R_NUMBER = "숫자 칸에 다른 글자가 있음 — 확인하세요"
 R_OCR_QWEN = "OCR 오독 의심(Qwen 불일치) — 확인하세요"
@@ -141,9 +141,9 @@ def cut_problem(spec, raw):
     if kind == "number":
         return "" if NUMBER_ONE.fullmatch(raw) else R_NUMBER
     if kind == "amount":      # 숫자가 없는 한글 금액은 clean이 자르지 않는다
-        return R_AMOUNT if re.search(r"\d", raw) and not AMOUNT_ONE.fullmatch(raw) else ""
+        return R_CUT_AMOUNT if re.search(r"\d", raw) and not AMOUNT_ONE.fullmatch(raw) else ""
     if kind == "date":      # 날짜를 못 찾은 값은 clean이 그대로 두고 format_problem이 거른다
-        return R_DATE if format_ok("date", clean("date", raw)) and not DATE_ONE.fullmatch(raw.replace("_", " ").strip()) else ""
+        return R_CUT_DATE if format_ok("date", clean("date", raw)) and not DATE_ONE.fullmatch(raw.replace("_", " ").strip()) else ""
     if kind == "name":      # 따옴표를 뺀 이름과 한글이 다르면 따옴표 밖이 떨어진 것
         return R_QUOTE if norm("name", clean("name", raw)) != norm("name", clean("name", re.sub(r"[\"“”'‘’]", "", raw))) else ""
     return ""

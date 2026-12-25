@@ -107,3 +107,12 @@ def test_choice_of_as_written_is_always_recorded():
 def test_good_input_is_saved_without_warning(kind, typed, value):
     assert export.parse_value(kind, typed) == (value, "")
     assert export.value_problem(field(kind, "읽은 값"), value) == ""
+
+
+@pytest.mark.parametrize("kind,raw,why", [
+    ("date", "1984.7:20", "날짜 형식이 맞지 않음 — 확인하세요"), ("date", "2026-12-26 ~ 2027-12-25", "날짜 하나가 아님 — 확인하세요"),
+    ("amount", "약 오백만원", "금액 형식이 맞지 않음 — 확인하세요"), ("amount", "1,000,000 500,000", "금액 하나가 아님 — 확인하세요")])
+def test_bad_format_and_cut_value_have_different_reasons(kind, raw, why):
+    """형식이 틀린 값과 잘린 값의 사유는 다르다(사유 이름을 겹쳐 써서 앞의 문구가 바뀐 적이 있다)."""
+    assert judge(kind, raw)["reason"] == why
+    assert export.value_problem(field(kind, raw), raw) == why.replace(" — 확인하세요", "")
