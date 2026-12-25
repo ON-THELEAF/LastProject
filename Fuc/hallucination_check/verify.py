@@ -24,6 +24,7 @@ R_AMOUNT = "금액 형식이 맞지 않음 — 확인하세요"
 R_CHECK = "번호 검증 숫자가 맞지 않음 — 확인하세요"
 R_NAME = "이름 뒤에 다른 글자가 붙음 — 확인하세요"
 R_ADDR = "주소 숫자가 붙어 있음 — 확인하세요"
+R_NUMBER = "숫자 칸에 다른 글자가 있음 — 확인하세요"
 R_OCR_QWEN = "OCR 오독 의심(Qwen 불일치) — 확인하세요"
 
 # 번호 칸 형식(2026-12-02 사용자 결정, FEAT-022 예외): 숫자와 '-'만, 자릿수 모양이 맞아야 한다.
@@ -113,12 +114,23 @@ NAME_TAIL = re.compile(r"[가-힣][^가-힣]+$")
 ADDR_STUCK = re.compile(r"[로길]\s*\d{5,}|\d{4,}\s*[동층]")
 
 
+NUMBER_ONE = re.compile(r"(\d+|\d{1,3}(,\d{3})+)(\.\d+)?\s*[㎡점]?", re.ASCII)      # 허용하는 단위는 export.parse_value와 같다
+
+
+def number_cut(spec, raw):
+    """숫자 칸인데 읽은 글자가 숫자 하나가 아닌지. clean은 앞 숫자만 남기므로(110-123-456789 → 110) 정리하기 전 글자로 본다(결정 82)."""
+    return spec["kind"] == "number" and bool(raw) and not NUMBER_ONE.fullmatch(raw)
+
+
 def stuck_problem(spec, value):
-    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76) 또는 ''. 최종 저장 값으로 보므로 format_problem과 따로 둔다. [전체 확정]·[승인] 경고에도 쓴다(결정 77)."""
+    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76), 숫자 칸의 다른 글자(결정 82) 또는 ''. 최종 저장 값으로 보므로 format_problem과 따로 둔다. [전체 확정]·[승인] 경고에도 쓴다(결정 77)."""
     if spec["kind"] == "name" and NAME_TAIL.search(value.strip()):
         return R_NAME
     if is_address(spec) and ADDR_STUCK.search(value):
         return R_ADDR
+    label = re.sub(r"\s", "", spec["label"])
+    if number_cut(spec, value.strip()) and not any(re.search(lab, label) for lab, _ in ID_FORMATS):     # 정해진 번호 형식이 있으면 format_problem이 본다
+        return R_NUMBER
     return ""
 
 
@@ -152,8 +164,14 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
     sec = False if second_failed or second is None or empty else same_value(spec, first, second)
     second_v = clean(kind, second, spec) if second else ""
     final = qwen_spacing(spec, value, second_v)      # 저장할 값. 아래 검사 중 stuck_problem만 이 값으로 본다
+    raws = [clean("text", r or "", spec) for r in (first, second)]
+    cut = next((r for r in raws if number_cut(spec, r)), "")
+    if cut and not empty:
+        final = cut      # 잘린 숫자 대신 읽은 글자 그대로: 직원이 잘린 줄 모르고 확정하지 않게(결정 82)
     if empty:
         reason = R_EMPTY
+    elif cut:
+        reason = R_NUMBER
     elif format_problem(spec, value):
         reason = format_problem(spec, value)
     elif second_failed or second is None:
@@ -169,6 +187,6 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
     else:
         reason = ""
     review = bool(reason)
-    cands = list(dict.fromkeys(v for v in (final, second_v if format_ok(kind, second_v, spec) else "") if v)) if review else []
+    cands = list(dict.fromkeys(v for v in ((final, *raws) if cut else (final, second_v if format_ok(kind, second_v, spec) else "")) if v)) if review else []
     return {"value": final, "status": "review" if review else "auto", "reason": reason,
             "checks": {"second": sec, "page": page}, "candidates": cands}
