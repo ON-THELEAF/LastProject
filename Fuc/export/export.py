@@ -6,10 +6,11 @@
 import os
 import re
 import zipfile
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import bridgedocs as bd
+from Fuc.hallucination_check.verify import format_problem
 from Fuc.redact.redact import DEFAULT_MASK, mask_value
 
 FORMATS = ("xlsx", "csv", "txt")
@@ -40,15 +41,33 @@ def parse_value(kind: str, s: str) -> tuple[str | None, str]:
     return s, ""
 
 
-def decide(field: dict, value: str, status: str) -> dict:
-    """칸 판정. 처음 읽은 값(read_value)과 되돌릴 값(orig)은 처음 한 번만 기록한다."""
+def value_problem(field: dict, value: str) -> str:
+    """직원이 직접 봐야 하는 값이면 그 이유(빈 값·형식 오류), 아니면 ""(결정 72)."""
+    if (value or "").strip() in ("", "없음"):
+        return "값이 비어 있어요"
+    return format_problem(field, value).replace(" — 확인하세요", "")
+
+
+ACTIONS = {"confirmed": "승인", "edited": "수정"}
+
+
+def decide(field: dict, value: str, status: str, as_written: bool = False, action: str = "") -> dict:
+    """칸 판정. 처음 읽은 값(read_value)과 되돌릴 값(orig)은 처음 한 번만, 변경 기록(history)은 판정할 때마다 쌓는다(FEAT-037).
+    형식이 틀리거나 빈 값은 직원이 '문서에 이렇게 적혀 있음'(as_written)을 고른 경우에만 확정한다.
+    shortcut: 기록에 사용자가 없다, 로그인(FEAT-034)이 들어가면 넣는다."""
+    problem = value_problem(field, value)
+    if problem and not as_written:
+        raise ValueError(f"{problem} — 문서와 같으면 [문서에 이렇게 적혀 있음]을 고르세요")
+    entry = {"at": datetime.now().isoformat(timespec="seconds"), "action": action or ACTIONS.get(status, status),
+             "before": field["value"], "after": value, **({"as_written": True, "problem": problem} if problem else {})}
     return {"read_value": field["value"], "orig": {"value": field["value"], "status": field["status"]},
-            **field, "value": value, "status": status}
+            **field, "value": value, "status": status, "history": [*field.get("history", []), entry]}
 
 
 def decide_all(doc: dict) -> dict:
-    """'한 번에 확정' 버튼: 이 문서의 확인 필요 칸을 지금 보이는 값 그대로 모두 확정한 새 문서."""
-    return {**doc, "fields": [decide(f, f["value"], "confirmed") if f["status"] == "review" else f for f in doc["fields"]]}
+    """[전체 확정]: 확인 필요 칸을 보이는 값 그대로 확정한 새 문서. 빈 값과 형식 검사에 걸린 칸은 확인 필요로 남긴다(결정 72)."""
+    return {**doc, "fields": [decide(f, f["value"], "confirmed", action="전체 확정")
+                              if f["status"] == "review" and not value_problem(f, f["value"]) else f for f in doc["fields"]]}
 
 
 def undo(field: dict) -> dict:

@@ -10,6 +10,7 @@ import shutil
 import threading
 import uuid
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -74,15 +75,44 @@ class Api:
         return {**self.svc.status(), "out_dir": str(self.svc.default_out_dir())}
 
     # ── 문서 읽기 ──
-    def read_start(self, files: list[str]) -> int:
+    def preview_groups(self, files: list[str]) -> list[list[str]]:
+        """쪽 번호(_p1, _p2)로 한 문서가 되는 파일 묶음. 읽기 전에 화면이 보여 주고 확인받는다(SPEC-006)."""
+        return [[str(f) for f in g["files"]] for g in self.svc.preview_groups(files)["groups"]]
+
+    def read_start(self, files: list[str], separate: list[str] = ()) -> int:
+        """separate: 직원이 묶음을 푼 파일들. 이 파일들은 하나씩 따로 읽는다."""
         ok, bad = self.svc._check_read(files)       # 읽을 파일이 없거나 모델이 없으면 ValueError
         job = self.svc._make_job(ok, self.svc.default_out_dir(), False)
+        job.groups = [h for g in job.groups for h in ([[f] for f in g] if str(g[0]) in separate else [g])]
         job.rejected = [(Path(f).name, r) for f, r in bad]
+        return self._run(job)
+
+    def reread(self, doc: dict, form: str) -> int:
+        """확인 화면에서 양식을 바꿔 다시 읽는다(결정 42). form="": 양식 없음(AI로 읽기). 결과는 같은 JSON에 덮어쓴다."""
+        if form and form not in self.svc.custom_types():
+            raise ValueError(f"'{form}' 양식이 없어요")
+        self._check_result_path(doc)
+        ok, bad = self.svc._check_read(doc["files"])
+        if bad:
+            raise ValueError("원본 파일이 없어 다시 읽을 수 없어요 — 파일을 다시 넣어 주세요")
+        job = self.svc._make_job(ok, self.svc.default_out_dir(), False, form)
+        job.groups, job.target = [ok], doc["json_path"]
+        # 다시 읽으면 칸이 새로 만들어지므로, 앞서 직원이 확정·수정한 기록은 문서 기록에 옮겨 둔다(FEAT-037)
+        job.extra = {"history": [*doc.get("history", []), {
+            "at": datetime.now().isoformat(timespec="seconds"), "action": "양식 바꿔 다시 읽기", "before": doc["doc_name"], "after": form or "양식 없음",
+            "fields": [{"label": f["label"], "history": f["history"]} for f in doc["fields"] if f.get("history")]}]}
+        return self._run(job)
+
+    def form_names(self) -> list[str]:
+        return list(self.svc.custom_types())
+
+    def _run(self, job) -> int:
         job.used = self.used_names
         add = self.events.append
         job.progress.connect(lambda t: add({"type": "progress", "text": t}), Qt.DirectConnection)
         job.doc_done.connect(lambda d: add({"type": "done", "doc": d}), Qt.DirectConnection)
-        job.doc_failed.connect(lambda n, r: add({"type": "failed", "name": n, "reason": r}), Qt.DirectConnection)
+        job.doc_failed.connect(lambda n, r: add({"type": "failed", "name": n, "reason": r, "files": [str(p) for p in job.current]}), Qt.DirectConnection)
+        job.skipped.connect(lambda fs: add({"type": "skipped", "files": fs}), Qt.DirectConnection)
         job.finished.connect(lambda a, b: add({"type": "finished", "ok": a, "fail": b}), Qt.DirectConnection)
         self.jobs.append(job)
 
@@ -99,11 +129,19 @@ class Api:
         for job in self.jobs:
             job.cancel()
 
+    def cancel_current(self, path: str) -> None:
+        """이 문서(첫 파일 경로)만 취소한다. 대기 문서는 계속 읽는다(SPEC-013)."""
+        for job in self.jobs:
+            job.skip.add(path)
+
     def page_images(self, doc: dict) -> list[dict]:
         return self.svc.page_images(doc, 1240)      # A4 150dpi 너비: 값 자리를 확대해도 읽히게
 
-    def decide(self, field: dict, value: str, status: str) -> dict:
-        return self.svc.decide(field, value, status)
+    def decide(self, field: dict, value: str, status: str, as_written: bool = False) -> dict:
+        return self.svc.decide(field, value, status, as_written)
+
+    def value_problem(self, field: dict, value: str) -> str:
+        return self.svc.value_problem(field, value)
 
     def decide_all(self, doc: dict) -> dict:
         return self.svc.decide_all(doc)
@@ -115,7 +153,20 @@ class Api:
         clean, err = self.svc.parse_value(kind, value)
         return {"value": clean, "error": err}
 
+    def unpicked(self) -> dict:
+        return self.svc.unpicked()
+
+    def save_unpicked(self, off: dict) -> None:
+        self.svc.save_unpicked(off)
+
+    def _check_result_path(self, doc: dict) -> None:
+        """화면이 보낸 저장 자리가 결과 폴더의 JSON일 때만 덮어쓴다(다른 파일을 망가뜨리지 않게)."""
+        p = Path(doc["json_path"]).resolve()
+        if p.parent != self.svc.default_out_dir().resolve() or p.suffix != ".json":
+            raise ValueError("결과 폴더 밖에는 저장할 수 없어요")
+
     def save_doc(self, doc: dict) -> None:
+        self._check_result_path(doc)
         self.svc.save_doc(doc)
 
     def save_custom_type(self, name: str, labels: list[str], kinds: dict | None = None) -> dict:
@@ -127,6 +178,10 @@ class Api:
         return folders[0]
 
     # ── 내보내기 ──
+    def export_rows(self, docs: list[dict]) -> list[list]:
+        """파일에 저장될 줄 그대로(머리줄 포함, 가릴 값은 가림). 내보내기 화면의 표(결정 73)."""
+        return self.svc.export_rows(docs)
+
     def export(self, docs: list[dict], kinds: list[str], append: bool, split: bool, review_file: bool,
                force: bool) -> list[str] | None:
         """저장 위치를 물은 뒤 내보낸다. 취소하면 None. split: 문서 종류마다 파일 따로. review_file: 확인 필요 칸만 따로 한 파일 더."""

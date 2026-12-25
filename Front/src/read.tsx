@@ -1,6 +1,9 @@
+import { useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Dialog } from "@astryxdesign/core/Dialog";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -9,11 +12,29 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
+import { report } from "./api";
 import type { ReaderStore } from "./store";
 import type { Go } from "./ui";
 
 export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blocked: string }) {
-  const todo = store.waiting.filter((w) => !w.reading).length;
+  const todo = store.todo.length;
+  const [groups, setGroups] = useState<string[][] | null>(null); // 확인받을 묶음(창이 열려 있을 때만)
+  const [split, setSplit] = useState<string[]>([]); // 묶음을 푼 파일
+  const [stopping, setStopping] = useState<{ path: string; name: string } | null>(null); // 취소를 물은 때 읽던 문서
+  const order = [...new Set(store.waiting.filter((w) => w.reading).map((w) => w.group))]; // 읽는 순서
+  const nameOf = (path: string) => store.waiting.find((w) => w.path === path)?.name ?? "";
+
+  const begin = async () => {
+    try {
+      const all = await store.previewGroups();
+      if (all.every((g) => g.length === 1)) return store.start(all);
+      setSplit([]);
+      setGroups(all);
+    } catch (err) {
+      report(err);
+    }
+  };
+  const cancel = () => (order.length > 1 ? setStopping({ path: order[0], name: nameOf(order[0]) }) : store.cancel());
   const { toPick, docs, failed, waiting, reading } = store;
   return (
     <Layout contentWidth={960}>
@@ -22,12 +43,12 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
           <HStack hAlign="between" vAlign="center">
             <Heading level={2}>문서 읽기</Heading>
             <HStack gap={2}>
-              {reading && <Button label="읽기 취소" onClick={store.cancel} />}
+              {reading && <Button label="읽기 취소" onClick={cancel} />}
               <Button
                 label={todo ? `읽기 시작 (${todo}개)` : "읽기 시작"}
                 variant={toPick.length && !todo ? "secondary" : "primary"}
                 isDisabled={!todo || !!blocked}
-                onClick={store.start}
+                onClick={begin}
               />
             </HStack>
           </HStack>
@@ -52,13 +73,14 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
             onChange={(files) => files && store.addFiles([files].flat())}
           />
           <List hasDividers header={<Text type="label">문서 목록</Text>}>
-            {waiting.map((w, i) => (
+            {waiting.map((w) => (
               <ListItem
                 key={w.path}
                 label={w.name}
+                description={w.reading && w.group !== w.path ? `${nameOf(w.group)} 문서와 한 문서로 읽어요` : undefined}
                 endContent={
                   w.reading ? (
-                    <Badge variant={i ? "neutral" : "info"} label={i ? `대기 ${i}번째` : "읽는 중"} />
+                    <Badge variant={order.indexOf(w.group) ? "neutral" : "info"} label={order.indexOf(w.group) ? `대기 ${order.indexOf(w.group)}번째` : "읽는 중"} />
                   ) : (
                     <HStack gap={2} vAlign="center">
                       <Badge label="읽기 전" />
@@ -80,6 +102,63 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
           </List>
           {!waiting.length && !toPick.length && !docs.length && !failed.length && <Text color="secondary">아직 넣은 파일이 없어요.</Text>}
         </VStack>
+        <Dialog isOpen={!!groups} onOpenChange={(open) => !open && setGroups(null)} width={520} padding={4}>
+          <VStack gap={4}>
+            <VStack gap={1}>
+              <Heading level={3}>한 문서로 묶어 읽을까요?</Heading>
+              <Text color="secondary">파일 이름의 쪽 번호(_p1, _p2)가 이어져요. 서로 다른 문서면 체크를 푸세요. 푼 이미지는 하나씩 따로 읽어요.</Text>
+            </VStack>
+            {groups
+              ?.filter((g) => g.length > 1)
+              .map((g) => (
+                <CheckboxInput
+                  key={g[0]}
+                  label={`${g.length}쪽을 한 문서로 읽기`}
+                  description={g.map(nameOf).join(", ")}
+                  value={!split.includes(g[0])}
+                  onChange={(on) => setSplit(on ? split.filter((p) => !g.includes(p)) : [...split, ...g])}
+                />
+              ))}
+            <HStack gap={2} hAlign="end">
+              <Button label="닫기" onClick={() => setGroups(null)} />
+              <Button
+                label="읽기 시작"
+                variant="primary"
+                onClick={() => {
+                  store.start(groups!, split);
+                  setGroups(null);
+                }}
+              />
+            </HStack>
+          </VStack>
+        </Dialog>
+        <Dialog isOpen={!!stopping} onOpenChange={(open) => !open && setStopping(null)} width={480} padding={4}>
+          <VStack gap={4}>
+            <VStack gap={1}>
+              <Heading level={3}>대기 중인 문서도 취소할까요?</Heading>
+              <Text>지금 읽는 문서: {stopping?.name}</Text>
+              <Text color="secondary">대기 중인 문서 {order.length - 1}건. 이미 읽은 결과는 남고, 취소한 파일은 "읽기 전"으로 돌아가요.</Text>
+            </VStack>
+            <HStack gap={2} hAlign="end">
+              <Button label="계속 읽기" variant="ghost" onClick={() => setStopping(null)} />
+              <Button
+                label="모두 취소"
+                onClick={() => {
+                  store.cancel();
+                  setStopping(null);
+                }}
+              />
+              <Button
+                label="지금 문서만 취소"
+                variant="primary"
+                onClick={() => {
+                  store.cancelOne(stopping!.path);
+                  setStopping(null);
+                }}
+              />
+            </HStack>
+          </VStack>
+        </Dialog>
       </LayoutContent>
     </Layout>
   );

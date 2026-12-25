@@ -6,6 +6,8 @@
 @import "@astryxdesign/core/astryx.css";
 @import "./legacy.css" layer(legacy);
 
+/* 쪽을 내려도 양식 이름과 쪽 넘기기는 보이게 */
+.docbar { position: sticky; top: 0; z-index: 1; padding: 4px 0; background: var(--color-background-surface, #fff); }
 /* 쪽 이미지 위 값 상자와 값 자리 확대(Astryx에 없는 부분만). 확인 필요 = 빨강, 확정 = 노랑(SPEC-001) */
 .shot { position: relative; line-height: 0; }
 .shot img { width: 100%; display: block; }

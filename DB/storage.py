@@ -70,8 +70,8 @@ def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=N
     return custom_types()
 
 
-def _write(data):
-    p = custom_path()
+def _write(data, p=None):
+    p = p or custom_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -87,6 +87,25 @@ def count_trial(name, edited):
     left = TRIAL_DOCS if edited else v["trial_left"] - 1
     entry = {k: x for k, x in v.items() if k != "trial_left"}
     _write({**data, name: {**entry, "trial_left": left} if left > 0 else entry})
+
+
+def _picks_path():
+    return custom_path().with_name("고른 칸.json")
+
+
+def unpicked():
+    """양식마다 직원이 뺀 칸 이름 {양식 이름: [칸 이름]}(FEAT-025). 파일이 없거나 깨졌으면 {} = 모두 고른 상태."""
+    try:
+        data = json.loads(_picks_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_unpicked(off):
+    """이번에 고른 양식들의 뺀 칸만 바꿔 저장한다. 등록 양식만 기억한다(칸 이름만, 값은 저장하지 않음)."""
+    known = _custom_raw()
+    _write({**unpicked(), **{k: list(v) for k, v in off.items() if k in known}}, _picks_path())
 
 
 def delete_custom_type(name):

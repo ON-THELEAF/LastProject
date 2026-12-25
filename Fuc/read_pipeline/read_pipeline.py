@@ -217,11 +217,12 @@ class Cancelled(Exception):
     """사용자가 취소함: 읽던 문서는 버린다."""
 
 
-def process_document(paths, model, proc, ocr, deskew=False, stop=None):
+def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None):
     """정답 없이 문서 하나를 처리한다. -> dict(source, files, route, doc_type, doc_name, new_type, pages, fields[...], summary) 또는 error.
     fields 각 항목: key, label, kind, value, status('auto'|'review'), reason, candidates, page, line_box,
     path('A' = 칸 상자를 PaddleOCR로 | 'B' = Qwen), checks{second, page}.
-    stop: 부를 때마다 True면 Cancelled를 던진다(모델에 묻기 전마다 확인)."""
+    stop: 부를 때마다 True면 Cancelled를 던진다(모델에 묻기 전마다 확인).
+    form: 직원이 고른 양식 이름. 판별을 건너뛰고 그 양식으로 읽는다(""이면 양식 없음 = AI로 읽기, 결정 42·74)."""
     def check():
         if stop and stop():
             raise Cancelled()
@@ -233,12 +234,16 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None):
             "page_sizes": [list(p.size) for p in pages], "page_words": [[L["text"] for L in lines or []] for lines in lines_list]}
     forms = custom_forms()
     name, ranked = match_form(lines_list, forms)
+    if form is not None:
+        if form and form not in forms:
+            raise ValueError(f"'{form}' 양식이 없어요")
+        name = form or None
     new_name = None
     if name is None:        # 양식 모름: 등록 양식으로 읽지 않는다(B경로 = 자동 확정 없음). AI에게는 문서 이름만 묻는다
         _, new_name = resolve_ai_type(ask_doc_type(model, proc, pages, lines_list, []), [])
         new_name = new_name or UNNAMED
         check()
-    base["form_match"] = {"status": "matched" if name else "unknown", "scores": [[n, round(v, 2)] for n, v in ranked[:3]]}
+    base["form_match"] = {"status": "chosen" if form is not None else "matched" if name else "unknown", "scores": [[n, round(v, 2)] for n, v in ranked[:3]]}
     if name:
         out = read_fields(forms[name], model, proc, ocr, pages, lines_list, check)
     else:
@@ -246,12 +251,15 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None):
         out = read_new_fields(fm, first, page_of, model, proc, pages, lines_list, check)
     if name:
         out = apply_trial(forms[name], out)
+        if form and not forms[name]["anchors"]:     # 자리를 맞춰 볼 글자가 없으면 직원이 고른 양식이 맞는지 알 수 없다
+            out = [flag_review(o, R_CHOSEN) for o in out]
     n_rev = sum(o["status"] == "review" for o in out)
     return {**base, "doc_name": name or new_name, "new_type": not name, "fields": out,
             "summary": {"auto": len(out) - n_rev, "review": n_rev}}
 
 
 UNNAMED = "이름 없는 문서"
+R_CHOSEN = "직원이 고른 양식의 자리를 확인할 수 없음 — 확인하세요"
 R_TRIAL = "새 양식 시험 기간(처음 5건) — 확인하세요"
 
 

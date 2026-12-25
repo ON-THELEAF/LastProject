@@ -106,8 +106,8 @@ class DesktopService:
             raise ValueError(st["message"])
         return ok, bad
 
-    def _make_job(self, files: list[Path], out_dir: Path, deskew: bool) -> ReadJob:
-        return ReadJob(files, out_dir, deskew, self.engine, process=self.process)
+    def _make_job(self, files: list[Path], out_dir: Path, deskew: bool, form: str | None = None) -> ReadJob:
+        return ReadJob(files, out_dir, deskew, self.engine, process=self.process, form=form)
 
     def busy(self) -> bool:
         return any(not t.isFinished() for t, _, _ in self._running)
@@ -170,6 +170,9 @@ class DesktopService:
         except OSError as err:
             raise ValueError(f"새 문서 종류를 지울 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
 
+    unpicked = staticmethod(storage.unpicked)
+    save_unpicked = staticmethod(storage.save_unpicked)
+
     @staticmethod
     def propose_form(doc: dict) -> dict:
         """확인을 끝낸 양식 모름 문서 → 새 양식 등록 제안(SPEC-020). 화면이 상자를 고친 뒤 save_custom_type(..., trial=True)."""
@@ -187,6 +190,8 @@ class DesktopService:
 
     # ── 판별·내보내기 ──
     parse_value = staticmethod(export.parse_value)
+    value_problem = staticmethod(export.value_problem)
+    export_rows = staticmethod(export.export_rows)
     decide = staticmethod(export.decide)
     decide_all = staticmethod(export.decide_all)
     undo = staticmethod(export.undo)

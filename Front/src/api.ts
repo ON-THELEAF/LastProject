@@ -14,6 +14,7 @@ export type Field = {
   line_box: number[] | null;
   source_of_box: "상자" | "AI"; // 위치 출처
   read_value?: string;
+  candidates?: string[]; // 확인 필요 칸에서 고를 값
 };
 
 export type Doc = {
@@ -24,6 +25,7 @@ export type Doc = {
   new_type: boolean;
   json_path: string;
   pages: number;
+  form_match?: { status: "matched" | "unknown" | "chosen" };
   fields: Field[];
 };
 

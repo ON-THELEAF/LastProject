@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -9,17 +9,9 @@ import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, STATUS_LABEL } from "./api";
+import { call } from "./api";
 import type { ReaderStore } from "./store";
 import type { Go } from "./ui";
-
-const COLUMNS = [
-  { key: "file", header: "파일" },
-  { key: "type", header: "문서 종류" },
-  { key: "label", header: "항목" },
-  { key: "value", header: "값" },
-  { key: "status", header: "상태" },
-];
 
 // 엑셀 새 파일로 저장(CSV·TXT·이어 붙이기·가리기 옵션은 다음 단계)
 export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
@@ -27,11 +19,13 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const { docs, left } = store;
+  const [lines, setLines] = useState<(string | number | null)[][]>([]); // 파일에 저장될 줄 그대로(가린 값 포함, 결정 73)
+  useEffect(() => {
+    call<(string | number | null)[][]>("export_rows", { docs }).then(setLines, (err) => setResult({ ok: false, text: String(err.message ?? err) }));
+  }, [docs.map((d) => d.json_path).join("|")]);
   if (!docs.length) return <EmptyState title="내보낼 문서가 없어요" actions={<Button label="문서 읽기로 가기" variant="primary" onClick={() => go("reader")} />} />;
 
-  const rows = docs.flatMap((d) =>
-    d.fields.map((f) => ({ id: `${d.json_path}|${f.key}`, file: d.source.join(", "), type: d.doc_name, label: f.label, value: f.value, status: STATUS_LABEL[f.status] })),
-  );
+  const [head = [], ...rows] = lines;
   const save = async () => {
     setAsking(false);
     setBusy(true);
@@ -63,9 +57,14 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
           </HStack>
           {result && <Banner status={result.ok ? "success" : "error"} title={result.ok ? "저장했어요" : "저장하지 못했어요"} description={result.text} />}
           <Text color="secondary">
-            주민등록번호·외국인등록번호 뒷자리는 가려서 저장해요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
+            아래 표가 그대로 저장돼요. 주민등록번호·외국인등록번호 뒷자리는 가려서 저장해요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
           </Text>
-          <Table data={rows} columns={COLUMNS} idKey="id" density="compact" />
+          <Table
+            data={rows.map((r, i) => ({ id: i, ...Object.fromEntries(r.map((v, c) => [`c${c}`, v ?? ""])) }))}
+            columns={head.map((h, c) => ({ key: `c${c}`, header: String(h) }))}
+            idKey="id"
+            density="compact"
+          />
         </VStack>
       </LayoutContent>
       <AlertDialog

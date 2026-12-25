@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { call, DOCX_REJECT, READ_EXT, report, reviewCount, upload, type Doc, type Field, type PageImage } from "./api";
 
-type Waiting = { name: string; path: string; reading: boolean };
+type Waiting = { name: string; path: string; reading: boolean; group: string }; // group: 한 문서로 읽는 묶음의 첫 파일 경로
 type Failed = { name: string; reason: string };
 type ReaderEvent =
   | { type: "progress"; text: string }
   | { type: "done"; doc: Doc }
-  | { type: "failed"; name: string; reason: string }
+  | { type: "failed"; name: string; reason: string; files: string[] }
+  | { type: "skipped"; files: string[] }
   | { type: "finished"; ok: number; fail: number };
-
-const baseName = (name: string) => name.replace(/\.[^.]+$/, "").replace(/_p\d+$/, "");
 
 // 읽기·칸 고르기·확인·내보내기가 같은 문서를 본다(화면을 옮겨도 남게 App이 들고 있음).
 export function useReaderStore() {
@@ -20,6 +19,9 @@ export function useReaderStore() {
   const [jobs, setJobs] = useState(0);
   const [progress, setProgress] = useState("");
   const [images, setImages] = useState<Record<string, PageImage[] | "loading">>({});
+  const [rereading, setRereading] = useState<string[]>([]); // 양식을 바꿔 다시 읽는 문서(json_path)
+  const [unpicked, setUnpicked] = useState<Record<string, string[]>>({}); // 양식마다 지난번에 뺀 칸(FEAT-025)
+  const remembered = useRef(unpicked); // 소식을 받는 타이머 안에서도 최신 값을 보게
   const since = useRef(0);
   const starting = useRef(false);
   const latest = useRef<Doc[]>([]); // 연달아 눌러도 앞의 판정을 덮어쓰지 않게 늘 최신 문서에서 고친다
@@ -29,6 +31,14 @@ export function useReaderStore() {
     latest.current = next;
     setDocs(next);
   };
+
+  const remember = (off: Record<string, string[]>) => {
+    remembered.current = { ...remembered.current, ...off };
+    setUnpicked(remembered.current);
+  };
+  useEffect(() => {
+    call<Record<string, string[]>>("unpicked").then(remember).catch(report);
+  }, []);
 
   useEffect(() => {
     if (!jobs) return;
@@ -56,14 +66,25 @@ export function useReaderStore() {
 
   function apply(e: ReaderEvent) {
     if (e.type === "progress") setProgress(e.text);
-    if (e.type === "done") {
+    if (e.type === "done" && latest.current.some((d) => d.json_path === e.doc.json_path)) {
+      // 양식을 바꿔 다시 읽은 문서: 그 자리에서 바꾸고, 그 양식에서 지난번에 뺀 칸은 뺀다
+      const off = remembered.current[e.doc.doc_name] ?? [];
+      const kept = e.doc.fields.filter((f) => !off.includes(f.label));
+      change(e.doc.json_path, () => ({ ...e.doc, fields: kept.length ? kept : e.doc.fields }));
+      setRereading((r) => r.filter((p) => p !== e.doc.json_path));
+    } else if (e.type === "done") {
       update([...latest.current, e.doc]);
       setWaiting((w) => w.filter((x) => !e.doc.files.includes(x.path))); // 이름이 같은 다른 파일은 남긴다
     }
     if (e.type === "failed") {
-      setFailed((f) => [...f, { name: e.name, reason: e.reason }]);
-      setWaiting((w) => w.filter((x) => !x.reading || (x.name !== e.name && baseName(x.name) !== baseName(e.name))));
+      const old = latest.current.find((d) => e.files.length && d.files[0] === e.files[0]);
+      if (old) {
+        setRereading((r) => r.filter((p) => p !== old.json_path));
+        report(`다시 읽지 못했어요 — ${e.reason}. 앞에서 읽은 결과는 그대로 있어요.`);
+      } else setFailed((f) => [...f, { name: e.name, reason: e.reason }]);
+      setWaiting((w) => w.filter((x) => (e.files.length ? !e.files.includes(x.path) : !x.reading || x.name !== e.name)));
     }
+    if (e.type === "skipped") setWaiting((w) => w.map((x) => (e.files.includes(x.path) ? { ...x, reading: false } : x)));
     if (e.type === "finished") setJobs((n) => n - 1);
   }
 
@@ -71,6 +92,7 @@ export function useReaderStore() {
   useEffect(() => {
     if (jobs) return;
     setProgress("");
+    setRereading([]);
     setWaiting((w) => w.map((x) => ({ ...x, reading: false })));
   }, [jobs]);
 
@@ -84,26 +106,54 @@ export function useReaderStore() {
     if (!ok.length) return;
     try {
       const up = await upload(ok);
-      setWaiting((w) => [...w, ...up.map((u) => ({ ...u, reading: false }))]);
+      setWaiting((w) => [...w, ...up.map((u) => ({ ...u, reading: false, group: u.path }))]);
     } catch (err) {
       report(err);
     }
   };
 
-  const start = async () => {
-    const todo = waiting.filter((w) => !w.reading);
-    if (!todo.length || starting.current) return;
+  // 새로 고친 뒤라면 예전 소식은 건너뛴다
+  const skipOld = async () => {
+    if (!jobs) since.current = (await call<{ next: number }>("read_events", { since: Number.MAX_SAFE_INTEGER })).next;
+  };
+
+  const todo = waiting.filter((w) => !w.reading);
+  // 읽기 전 파일을 문서별 묶음으로(_p1, _p2 이미지는 한 문서)
+  const previewGroups = () => call<string[][]>("preview_groups", { files: todo.map((w) => w.path) });
+
+  // groups: 확인받은 묶음, split: 직원이 묶음을 푼 파일들
+  const start = async (groups: string[][], split: string[] = []) => {
+    if (!groups.length || starting.current) return;
     starting.current = true; // 빠르게 두 번 눌러도 한 번만 시작한다
+    const first = new Map(groups.flatMap((g) => g.map((p) => [p, split.includes(p) ? p : g[0]] as const)));
     try {
-      // 새로 고친 뒤라면 예전 소식은 건너뛴다
-      if (!jobs) since.current = (await call<{ next: number }>("read_events", { since: Number.MAX_SAFE_INTEGER })).next;
-      await call("read_start", { files: todo.map((w) => w.path) });
-      setWaiting((w) => w.map((x) => (todo.some((t) => t.path === x.path) ? { ...x, reading: true } : x)));
+      await skipOld();
+      await call("read_start", { files: [...first.keys()], separate: split });
+      // 읽는 순서대로 뒤에 붙인다(대기 순번)
+      setWaiting((w) => [
+        ...w.filter((x) => x.reading),
+        ...[...first].flatMap(([path, group]) => w.filter((x) => x.path === path).map((x) => ({ ...x, group, reading: true }))),
+        ...w.filter((x) => !x.reading && !first.has(x.path)),
+      ]);
       setJobs((n) => n + 1);
     } catch (err) {
       report(err);
     } finally {
       starting.current = false;
+    }
+  };
+
+  const reread = async (doc: Doc, form: string) => {
+    if (rereading.includes(doc.json_path)) return;
+    setRereading((r) => [...r, doc.json_path]);
+    try {
+      await skipOld();
+      await saving.current; // 앞의 저장이 다시 읽은 결과를 덮어쓰지 않게
+      await call("reread", { doc, form });
+      setJobs((n) => n + 1);
+    } catch (err) {
+      setRereading((r) => r.filter((p) => p !== doc.json_path));
+      report(err);
     }
   };
 
@@ -125,7 +175,9 @@ export function useReaderStore() {
     change(json_path, (d) => ({ ...d, fields: d.fields.map((f) => (f.key === field.key ? field : f)) }));
 
   // 고른 칸만 남긴다(FEAT-025). keep: json_path → 남길 칸 key
-  const pick = (keep: Record<string, string[]>) => {
+  const pick = (keep: Record<string, string[]>, off: Record<string, string[]>) => {
+    remember(off);
+    call("save_unpicked", { off }).catch(report);
     for (const [path, keys] of Object.entries(keep)) change(path, (d) => ({ ...d, fields: d.fields.filter((f) => keys.includes(f.key)) }));
     setPicked((p) => [...p, ...Object.keys(keep)]);
   };
@@ -142,8 +194,14 @@ export function useReaderStore() {
     left: ready.reduce((n, d) => n + reviewCount(d), 0),
     addFiles,
     removeWaiting: (path: string) => setWaiting((w) => w.filter((x) => x.path !== path || x.reading)),
+    unpicked,
+    rereading,
+    todo,
+    previewGroups,
     start,
+    reread,
     cancel: () => call("cancel_all").catch(report),
+    cancelOne: (path: string) => call("cancel_current", { path }).catch(report),
     loadImages,
     setField,
     setDoc: (doc: Doc) => change(doc.json_path, () => doc),

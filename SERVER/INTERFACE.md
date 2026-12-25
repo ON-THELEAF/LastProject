@@ -87,8 +87,15 @@ svc = DesktopService(models)
 |---|---|
 | `page_images(doc)` | 쪽 이미지 `[{"src": base64 JPEG, "w", "h"}]` |
 | `parse_value(kind, s)` | 직접 입력한 값 검사 → `(정리된 값, 오류 문구)` |
-| `decide(field, value, status)` | 칸 하나 판정한 새 dict(원본 그대로) |
-| `decide_all(doc)` | **"한 번에 확정" 버튼**: 그 문서의 확인 필요 칸을 보이는 값 그대로 모두 확정한 새 문서 |
+| `value_problem(field, value)` | 빈 값·형식 오류면 그 이유, 아니면 `""` |
+| `decide(field, value, status, as_written=False)` | 칸 하나 판정한 새 dict(원본 그대로). 빈 값·형식 오류는 `as_written=True`("문서에 이렇게 적혀 있음")일 때만 되고 아니면 `ValueError`. 판정할 때마다 칸의 `history`에 `{at, action, before, after}`를 쌓아요(결정 72) |
+| `decide_all(doc)` | **[전체 확정]**: 확인 필요 칸을 보이는 값 그대로 확정한 새 문서. 빈 값·형식 오류 칸은 확인 필요로 남겨요 |
+| `reread(doc, form)` | 고른 양식으로 다시 읽기(`""`=양식 없음). 같은 결과 JSON에 덮어쓰고 `done` 소식으로 와요. 정렬된 상자 칸만 자동 확정, 인쇄 글자 위치가 없는 양식은 모두 확인 필요(결정 42·74) |
+| `form_names()` | 등록된 양식 이름 |
+| `unpicked()` / `save_unpicked(off)` | 양식마다 지난번에 뺀 칸 이름. 등록 양식만 기억해요 |
+| `preview_groups(files)` / `read_start(files, separate)` | 한 문서로 묶일 파일들 / `separate`의 파일은 묶지 않고 따로 읽기 |
+| `cancel_current(path)` / `cancel_all()` | 첫 파일이 `path`인 문서만 취소(`skipped` 소식, 대기는 계속) / 모두 취소 |
+| `export_rows(docs)` | 내보낼 파일과 똑같은 줄(가릴 값은 가림). 내보내기 화면의 표(결정 73) |
 | `undo(field)` / `review_left(docs)` | 되돌리기 / 남은 확인 칸 수 |
 
 화면 규칙(2026-10-28 사용자 결정):

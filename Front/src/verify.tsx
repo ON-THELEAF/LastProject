@@ -3,12 +3,15 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { Dialog } from "@astryxdesign/core/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel } from "@astryxdesign/core/Layout";
 import { List, ListItem } from "@astryxdesign/core/List";
+import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -79,10 +82,18 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
   const [edit, setEdit] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const decide = async (value: string, status: "confirmed" | "edited") => {
+  const [warn, setWarn] = useState<{ value: string; problem: string } | null>(null); // 형식이 틀린 값: 직원이 문서와 같다고 골라야 확정
+  const candidates = isReview(f) ? (f.candidates ?? []).filter((c) => c && c !== f.value) : [];
+
+  const decide = async (value: string, asWritten = false) => {
+    if (busy) return;
     setBusy(true);
     try {
-      onDecided(await call<Field>("decide", { field: f, value, status }));
+      const problem = asWritten ? "" : await call<string>("value_problem", { field: f, value });
+      if (problem) return setWarn({ value, problem });
+      const status = value === (isReview(f) ? f.value : (f.read_value ?? f.value)) ? "confirmed" : "edited";
+      onDecided(await call<Field>("decide", { field: f, value, status, as_written: asWritten }));
+      setWarn(null);
     } catch (err) {
       report(err);
     } finally {
@@ -95,7 +106,7 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
     const r = await call<{ value: string | null; error: string }>("parse_value", { kind: f.kind, value: edit }).catch((err) => ({ value: null, error: String(err) }));
     if (r.value === null) return setError(r.error);
     setEdit(null);
-    await decide(r.value, r.value === (f.read_value ?? f.value) ? "confirmed" : "edited");
+    await decide(r.value);
   };
   return (
     <Card padding={3} variant={isReview(f) ? "red" : "yellow"}>
@@ -110,9 +121,40 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
         </Text>
         {isReview(f) && <Text>확인 사유: {reasonText(f)}</Text>}
         {f.read_value !== undefined && f.read_value !== f.value && <Text>처음 읽은 값: {f.read_value || "(빈 값)"}</Text>}
-        {edit === null ? (
+        {candidates.length > 0 && edit === null && !warn && (
+          <VStack gap={1}>
+            <Text type="supporting">다르게 읽은 값 — 문서와 같은 것을 누르면 그 값으로 확정돼요</Text>
+            <HStack gap={2} wrap="wrap">
+              {candidates.map((c) => (
+                <Button key={c} label={c} size="sm" isDisabled={busy} onClick={() => decide(c)} />
+              ))}
+            </HStack>
+          </VStack>
+        )}
+        {warn ? (
+          <Banner
+            status="warning"
+            collapsible={false}
+            title={warn.problem}
+            description={`"${warn.value || "(빈 값)"}" — 문서에 정말 이렇게 적혀 있을 때만 확정하세요.`}
+          >
+            <HStack gap={2}>
+              <Button label="문서에 이렇게 적혀 있음" size="sm" isDisabled={busy} onClick={() => decide(warn.value, true)} />
+              <Button
+                label="수정"
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  setError("");
+                  setEdit(warn.value);
+                  setWarn(null);
+                }}
+              />
+            </HStack>
+          </Banner>
+        ) : edit === null ? (
           <HStack gap={2}>
-            {isReview(f) && <Button label="승인" variant="primary" isDisabled={busy} onClick={() => decide(f.value, "confirmed")} />}
+            {isReview(f) && <Button label="승인" variant="primary" isDisabled={busy} onClick={() => decide(f.value)} />}
             <Button
               label="수정"
               isDisabled={busy}
@@ -145,13 +187,59 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
   );
 }
 
+// 판별한 양식 보기·바꾸기(결정 42·74)
+function FormBar({ doc, onChange }: { doc: Doc; onChange: (form: string) => void }) {
+  const [forms, setForms] = useState<string[] | null>(null); // 창이 열려 있을 때만
+  const now = doc.new_type ? "" : doc.doc_name;
+  const [form, setForm] = useState(now);
+  const how = doc.new_type ? "등록된 양식과 맞지 않아 AI가 칸을 찾았어요" : doc.form_match?.status === "chosen" ? "직원이 고른 양식" : "자동으로 찾은 양식";
+  const open = () =>
+    call<string[]>("form_names").then((names) => {
+      setForm(now);
+      setForms(names);
+    }, report);
+  return (
+    <HStack gap={2} vAlign="center">
+      <Text weight="semibold">양식: {doc.new_type ? `양식 모름 (${doc.doc_name})` : doc.doc_name}</Text>
+      <Text type="supporting">{how}</Text>
+      <Button label="양식 바꾸기" size="sm" onClick={open} />
+      <Dialog isOpen={!!forms} onOpenChange={(o) => !o && setForms(null)} width={480} padding={4}>
+        <VStack gap={4}>
+          <VStack gap={1}>
+            <Heading level={3}>어떤 양식으로 다시 읽을까요?</Heading>
+            <Text color="secondary">이 문서를 처음부터 다시 읽어요. 이 문서에서 승인·수정한 값은 새로 읽은 값으로 바뀌어요.</Text>
+          </VStack>
+          <RadioList label="양식" isLabelHidden value={form} onChange={setForm}>
+            {[...(forms ?? []), ""].map((n) => (
+              <RadioListItem key={n} value={n} label={n || "양식 없음"} description={n === now ? "지금 양식" : n ? undefined : "AI가 칸을 찾아요. 모든 칸이 확인 필요예요."} />
+            ))}
+          </RadioList>
+          <HStack gap={2} hAlign="end">
+            <Button label="닫기" onClick={() => setForms(null)} />
+            <Button
+              label="이 양식으로 다시 읽기"
+              variant="primary"
+              isDisabled={form === now}
+              onClick={() => {
+                setForms(null);
+                onChange(form);
+              }}
+            />
+          </HStack>
+        </VStack>
+      </Dialog>
+    </HStack>
+  );
+}
+
 export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
   const { docs, left } = store;
   const start = Math.max(0, docs.findIndex((d) => reviewCount(d) > 0));
   const [current, setCurrent] = useState(start);
   const [selected, setSelected] = useState(() => firstOf(docs[start]));
   const [page, setPage] = useState(() => docs[start]?.fields[firstOf(docs[start])]?.page ?? 1);
-  const [show, setShow] = useState("all");
+  const [show, setShow] = useState(() => (docs[start] && reviewCount(docs[start]) ? "review" : "all"));
+  const [leftover, setLeftover] = useState(false); // [전체 확정] 뒤에 직접 볼 칸이 남음
   const doc = docs[current];
   const images = doc && store.images[doc.json_path];
 
@@ -159,28 +247,41 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
     if (doc) store.loadImages(doc);
   }, [doc?.json_path]);
 
+  const rereading = !!doc && store.rereading.includes(doc.json_path);
+  useEffect(() => {
+    if (doc && !rereading) open(current); // 다시 읽으면 칸이 새로 생기므로 첫 확인 필요 칸부터
+  }, [rereading]);
+
   if (!doc)
     return <EmptyState title="확인할 문서가 없어요" description="문서를 먼저 읽고 칸을 고르세요." actions={<Button label="문서 읽기로 가기" variant="primary" onClick={() => go("reader")} />} />;
 
-  const select = (d: Doc, i: number) => {
+  function select(d: Doc, i: number) {
     setSelected(i);
+    if (d.fields[i] && !isReview(d.fields[i]) && show === "review") setShow("all"); // 고른 칸이 안 보이는 탭이면 전체로
     setPage(d.fields[i]?.page ?? 1);
-  };
-  const open = (i: number) => {
+  }
+  function open(i: number) {
     setCurrent(i);
+    setLeftover(false);
     select(docs[i], firstOf(docs[i]));
-  };
+    setShow(reviewCount(docs[i]) ? "review" : "all"); // 확인 필요 탭으로 연다
+  }
   // 다음 확인 필요 칸, 없으면 다음 문서, 그것도 없으면 그대로(SPEC-002)
   const moveOn = (d: Doc, from: number) => {
     const n = nextReview(d.fields, from);
     if (n >= 0) return select(d, n);
     const order = docs.map((_, k) => (current + 1 + k) % docs.length);
     const other = order.find((i) => i !== current && reviewCount(docs[i]) > 0);
-    if (other !== undefined) open(other);
+    if (other !== undefined) return open(other);
+    setShow("all");
   };
   const confirmAll = () =>
     call<Doc>("decide_all", { doc })
-      .then(store.setDoc)
+      .then((next) => {
+        store.setDoc(next);
+        setLeftover(reviewCount(next) > 0); // 빈 값·형식 오류는 확정하지 않는다(결정 72)
+        moveOn(next, -1);
+      })
       .catch(report);
 
   const need = reviewCount(doc);
@@ -228,19 +329,20 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
       content={
         <LayoutContent padding={3} label="문서 쪽 이미지">
           <VStack gap={2}>
-            <HStack hAlign="between" vAlign="center">
-              <Text color="secondary">
-                {doc.doc_name} · {page}쪽 / 전체 {doc.pages}쪽
-              </Text>
+            <HStack hAlign="between" vAlign="center" className="docbar">
+              <FormBar key={doc.json_path + doc.doc_name} doc={doc} onChange={(form) => store.reread(doc, form)} />
               {doc.pages > 1 && (
-                <HStack gap={1}>
+                <HStack gap={1} vAlign="center">
+                  <Text color="secondary">
+                    {page}쪽 / 전체 {doc.pages}쪽
+                  </Text>
                   <Button label="이전 쪽" size="sm" isDisabled={page <= 1} onClick={() => setPage(page - 1)} />
                   <Button label="다음 쪽" size="sm" isDisabled={page >= doc.pages} onClick={() => setPage(page + 1)} />
                 </HStack>
               )}
             </HStack>
             {img ? (
-              <PageView doc={doc} img={img} page={page} selected={selected} onSelect={setSelected} />
+              <PageView doc={doc} img={img} page={page} selected={selected} onSelect={(i) => select(doc, i)} />
             ) : (
               <Text color="secondary">
                 {Array.isArray(images) ? "쪽 이미지를 보여 줄 수 없어요. 원본 문서를 보며 오른쪽 표에서 확인하세요." : "쪽 이미지를 불러오는 중이에요…"}
@@ -263,6 +365,11 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
             }
             content={
               <LayoutContent padding={2}>
+                {rereading ? (
+                  <Banner status="info" icon={<Spinner />} title="고른 양식으로 다시 읽는 중이에요" description={store.progress || "잠시만 기다려 주세요"} />
+                ) : (
+                <>
+                {leftover && need > 0 && <Banner status="warning" title={`직접 확인할 칸 ${need}개가 남았어요`} description="값이 비었거나 형식이 맞지 않아 한 번에 확정하지 않았어요." />}
                 <List density="compact">
                   {rows.map(([f, i]) =>
                     i === selected ? (
@@ -279,13 +386,15 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
                     ),
                   )}
                 </List>
+                </>
+                )}
               </LayoutContent>
             }
             footer={
               <LayoutFooter hasDivider padding={3}>
                 <HStack hAlign="between" vAlign="center">
                   <Text color="secondary">{need ? `확인 필요 ${need}칸 남음` : "확인 필요 항목 없음"}</Text>
-                  <Button label="전체 확정" isDisabled={!need} onClick={confirmAll} />
+                  <Button label="전체 확정" isDisabled={!need || rereading} onClick={confirmAll} />
                 </HStack>
               </LayoutFooter>
             }

@@ -14,7 +14,7 @@ import type { Go } from "./ui";
 
 // 읽은 뒤 칸 고르기(FEAT-025): 같은 종류의 문서는 한 번에 고른다
 export function Pick({ go, store }: { go: Go; store: ReaderStore }) {
-  const [off, setOff] = useState<Record<string, string[]>>({}); // 문서 종류 → 뺀 칸 key
+  const [off, setOff] = useState(store.unpicked); // 문서 종류 → 뺀 칸(지난번에 뺀 칸은 미리 빼 둔다)
   const groups = new Map<string, Doc[]>();
   for (const d of store.toPick) groups.set(d.doc_name, [...(groups.get(d.doc_name) ?? []), d]);
   const offOf = (name: string) => off[name] ?? [];
@@ -25,7 +25,8 @@ export function Pick({ go, store }: { go: Go; store: ReaderStore }) {
 
   const empty = store.toPick.some((d) => d.fields.length > 0 && !kept(d).length);
   const next = () => {
-    store.pick(Object.fromEntries(store.toPick.map((d) => [d.json_path, kept(d)])));
+    const names = [...new Set(store.toPick.filter((d) => !d.new_type).map((d) => d.doc_name))];
+    store.pick(Object.fromEntries(store.toPick.map((d) => [d.json_path, kept(d)])), Object.fromEntries(names.map((n) => [n, offOf(n)])));
     go("verify");
   };
   return (
@@ -36,11 +37,11 @@ export function Pick({ go, store }: { go: Go; store: ReaderStore }) {
           <VStack gap={4}>
             <VStack gap={1}>
               <Heading level={2}>필요한 칸 고르기</Heading>
-              <Text color="secondary">고른 칸만 결과에 남아요. 뺀 칸은 다시 읽어야 볼 수 있어요.</Text>
+              <Text color="secondary">고른 칸만 결과에 남아요. 뺀 칸은 다시 읽어야 볼 수 있어요. 고른 칸은 양식마다 기억해 다음에 미리 체크해 둬요.</Text>
             </VStack>
             {[...groups].map(([name, docs]) => {
               const fields = [...new Map(docs.flatMap((d) => d.fields.map((f) => [f.key, f.label] as const)))];
-              const out = offOf(name);
+              const out = offOf(name).filter((k) => fields.some(([key]) => key === k));
               return (
                 <VStack key={name} gap={3}>
                     <HStack hAlign="between" vAlign="center">

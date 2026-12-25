@@ -121,6 +121,13 @@ def same_value(spec, a, b):
     return x == y
 
 
+def qwen_spacing(spec, value, second):
+    """주소 칸: 두 번째 판독과 띄어쓰기만 다르면 그 띄어쓰기로 쓴 값(결정 71). 글자·쉼표가 하나라도 다르면 값 그대로."""
+    if is_address(spec) and second and "".join(value.split()) == "".join(second.split()):
+        return " ".join(second.split())
+    return value
+
+
 def decide(spec, first, second, lines, *, path, second_failed=False):
     """칸 하나의 판정 -> {value, status('auto'|'review'), reason, checks{second, page}, candidates}."""
     kind = spec["kind"]
@@ -144,6 +151,7 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
         reason = ""
     review = bool(reason)
     second_v = clean(kind, second, spec) if second else ""
+    value = qwen_spacing(spec, value, second_v)      # 판정이 끝난 뒤 저장 값만 바꾼다
     cands = list(dict.fromkeys(v for v in (value, second_v if format_ok(kind, second_v, spec) else "") if v)) if review else []
     return {"value": value, "status": "review" if review else "auto", "reason": reason,
             "checks": {"second": sec, "page": page}, "candidates": cands}
