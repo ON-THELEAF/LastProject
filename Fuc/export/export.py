@@ -289,7 +289,7 @@ def export_files(docs: list[dict], kinds: list[str], path_stem: Path, append: bo
     """고른 형식마다 파일 하나. append=True면 같은 이름의 기존 파일 뒤에 이어 붙인다(임시 파일에 먼저 쓰고 성공하면 바꿔치기).
     확인 필요 칸이 남았거나(force=True면 사용자가 승인한 것으로 보고 내보냄), 형식을 안 고르거나, JSON을 고르면
     ValueError(화면에 그대로 보여 줄 한국어). only: 이 칸 이름들만 내보낸다. sep: TXT 구분 기호.
-    mask: 개인정보 가리기 옵션 {"rrn","phone","account"}(없으면 주민번호 뒷자리만 가림, SPEC-018).
+    mask: 개인정보 가리기 옵션 {"rrn","phone","account"}(없으면 주민·외국인등록번호만: 뒷자리, 정확한 모양이 아니면 값 전체. SPEC-018).
     shape: "doc" 문서당 한 줄 · "field" 칸당 한 줄. xlsx는 양식마다 시트, csv·txt는 한 표(결정 88)."""
     if "json" in kinds:
         where = ", ".join(json_folders(docs)) or "문서 읽기 결과 폴더"

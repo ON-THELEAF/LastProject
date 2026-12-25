@@ -89,7 +89,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
           {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
           {result && <Banner status={result.ok ? "success" : "error"} title={result.title ?? (result.ok ? "저장했어요" : "저장하지 못했어요")} description={result.text} />}
           <Text color="secondary">
-            아래 표가 그대로 저장돼요. 주민등록번호·외국인등록번호 뒷자리는 가려서 저장해요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
+            아래 표가 그대로 저장돼요. 주민등록번호·외국인등록번호는 뒷자리를 가리고, 번호 모양이 맞지 않으면 전체를 가려요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
           </Text>
           <HStack>
             <SegmentedControl
