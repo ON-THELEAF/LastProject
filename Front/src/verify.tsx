@@ -80,7 +80,6 @@ function Crop({ f, img }: { f: Field; img?: PageImage }) {
 
 function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided: (f: Field) => void }) {
   const [edit, setEdit] = useState<string | null>(null);
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [warn, setWarn] = useState<{ value: string; problem: string } | null>(null); // 형식이 틀린 값: 직원이 문서와 같다고 골라야 확정
   const candidates = isReview(f) ? (f.candidates ?? []).filter((c) => c && c !== f.value) : [];
@@ -103,9 +102,10 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
   const save = async () => {
     if (busy || edit === null) return;
     if (edit === f.value) return setEdit(null); // 고치지 않고 닫으면 상태를 그대로 둔다(SPEC-005)
-    const r = await call<{ value: string | null; error: string }>("parse_value", { kind: f.kind, value: edit }).catch((err) => ({ value: null, error: String(err) }));
-    if (r.value === null) return setError(r.error);
+    const r = await call<{ value: string | null; error: string }>("parse_value", { kind: f.kind, value: edit }).catch(report);
+    if (!r) return; // 서버 오류: 입력을 그대로 두고 알린다
     setEdit(null);
+    if (r.value === null) return setWarn({ value: edit.trim(), problem: r.error }); // 막지 않고 경고를 거친다(결정 84)
     await decide(r.value);
   };
   return (
@@ -145,7 +145,6 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
                 size="sm"
                 variant="primary"
                 onClick={() => {
-                  setError("");
                   setEdit(warn.value);
                   setWarn(null);
                 }}
@@ -159,7 +158,6 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
               label="수정"
               isDisabled={busy}
               onClick={() => {
-                setError("");
                 setEdit(f.value);
               }}
             />
@@ -173,8 +171,6 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
               onEnter={save}
               hasAutoFocus
               width="100%"
-              status={error ? { type: "error", message: error } : undefined}
-              statusVariant="detached"
             />
             <HStack gap={2}>
               <Button label="고친 값 저장" variant="primary" onClick={save} />
