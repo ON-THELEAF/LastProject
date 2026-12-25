@@ -253,14 +253,23 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None
         out = apply_trial(forms[name], out)
         if form and not forms[name]["anchors"]:     # 자리를 맞춰 볼 글자가 없으면 직원이 고른 양식이 맞는지 알 수 없다
             out = [flag_review(o, R_CHOSEN) for o in out]
+    if any(map(is_english, lines_list)):
+        out = [flag_review(o, R_ENGLISH) for o in out]
     n_rev = sum(o["status"] == "review" for o in out)
     return {**base, "doc_name": name or new_name, "new_type": not name, "fields": out,
             "summary": {"auto": len(out) - n_rev, "review": n_rev}}
 
 
 UNNAMED = "이름 없는 문서"
+R_ENGLISH = "영어 문서(아직 측정하지 않음) — 확인하세요"
 R_CHOSEN = "직원이 고른 양식의 자리를 확인할 수 없음 — 확인하세요"
 R_TRIAL = "새 양식 시험 기간(처음 5건) — 확인하세요"
+
+
+def is_english(lines):
+    """이 쪽에 영문자가 한글보다 많은지(결정 81). 숫자·기호는 세지 않는다. 글자가 없는 쪽은 False."""
+    text = "".join(L["text"] for L in lines or [])
+    return len(re.findall("[A-Za-z]", text)) > sum(map(is_hangul, text))
 
 
 def apply_trial(fm, out):
@@ -434,7 +443,7 @@ from DB.storage import custom_forms  # noqa: E402,F401
 from Fuc.hallucination_check.hallucination_check import occurrences, squash, zoom_raw  # noqa: E402,F401
 from Fuc.path_a_ocr.path_a_ocr import lines_xy, make_ocr, ocr_items  # noqa: E402,F401
 from Fuc.path_b_vlm.path_b_vlm import ask, garbled, load, with_ocr  # noqa: E402,F401
-from Fuc.pdf_text.pdf_text import extract_text_layer  # noqa: E402,F401
+from Fuc.pdf_text.pdf_text import extract_text_layer, is_hangul  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
 from Fuc.hallucination_check.verify import R_ALIGN, R_CONF, R_EDGE, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, zoom_second  # noqa: E402,F401
