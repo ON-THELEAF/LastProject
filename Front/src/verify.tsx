@@ -369,7 +369,7 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
                   <Banner status="info" icon={<Spinner />} title="고른 양식으로 다시 읽는 중이에요" description={store.progress || "잠시만 기다려 주세요"} />
                 ) : (
                 <>
-                {leftover && need > 0 && <Banner status="warning" title={`직접 확인할 칸 ${need}개가 남았어요`} description="값이 비었거나 형식이 맞지 않아 한 번에 확정하지 않았어요." />}
+                {leftover && need > 0 && <Banner status="warning" title={`직접 확인할 칸 ${need}개가 남았어요`} description="값이 비었거나, 형식이 맞지 않거나, 이름·주소를 다시 봐야 해서 한 번에 확정하지 않았어요." />}
                 <List density="compact">
                   {rows.map(([f, i]) =>
                     i === selected ? (
