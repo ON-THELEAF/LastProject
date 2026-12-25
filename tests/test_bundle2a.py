@@ -242,12 +242,33 @@ def test_only_printed_text_is_review(tmp_path, monkeypatch, cert_lines):
     assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "서식 인쇄 글자만 읽힘 — 확인하세요"
 
 
-def test_box_page_beyond_document_falls_back_to_b(tmp_path, monkeypatch, cert_lines):
-    register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": {**BOX, "page": 3}}, {"label": "과정명", "kind": "text"}])
-    Calls(monkeypatch, {}, joint={"성명": {"ans": "김하늘", "ans2": "김하늘"}, "과정명": {"ans": "데이터 분석 실무 과정", "ans2": None}})
-    f = by_label(run(tmp_path, cert_lines))
-    assert f["성명"]["path"] == "B" and f["성명"]["status"] == "review"
+def test_box_page_beyond_document_is_empty_review(tmp_path, monkeypatch, cert_lines):
+    """결정 78: 상자의 쪽이 문서에 없으면 모델에 묻지 않고 빈 값·확인 필요. 다른 쪽 사람의 값이 들어가지 않게."""
+    from Fuc.export.export import decide, decide_all
+    register(monkeypatch, tmp_path, [{"label": "성명", "kind": "name", "box": {**BOX, "page": 3}}, {"label": "과정명", "kind": "text"},
+                                     {"label": "신청인", "kind": "name", "box": BOX}])
+    Calls(monkeypatch, {.1: "김하늘"}, joint={"성명": {"ans": "김하늘", "ans2": "김하늘"}, "과정명": {"ans": "데이터 분석 실무 과정", "ans2": None}},
+          zoom={.1: "김하늘"})
+    asked, joint = [], rp.joint_answers
+    monkeypatch.setattr(rp, "joint_answers", lambda m, p, fm, keys, *a: asked.append(keys) or joint(m, p, fm, keys, *a))
+    r = run(tmp_path, cert_lines)
+    f = by_label(r)
+    assert asked == [{0: ["과정명"]}]
+    assert (f["성명"]["value"], f["성명"]["status"], f["성명"]["candidates"], f["성명"]["line_box"]) == ("", "review", [], None)
     assert f["성명"]["reason"].startswith("칸 상자 쪽이 문서에 없음")
+    assert (f["과정명"]["value"], f["과정명"]["source_of_box"]) == ("데이터 분석 실무 과정", "AI")
+    assert (f["신청인"]["value"], f["신청인"]["status"]) == ("김하늘", "auto")
+    after = by_label(decide_all(r))
+    assert after["성명"]["status"] == "review" and after["과정명"]["status"] == "confirmed"
+    typed = decide(f["성명"], "이바다", "edited")       # 직원이 직접 넣기
+    assert (typed["value"], typed["status"], typed["read_value"]) == ("이바다", "edited", "")
+
+
+def test_all_box_pages_missing_reads_nothing(tmp_path, monkeypatch, cert_lines):
+    register(monkeypatch, tmp_path, [{"label": n, "kind": "name", "box": {**BOX, "page": 2}} for n in ("성명", "신청인")])
+    calls = Calls(monkeypatch, {})
+    r = run(tmp_path, cert_lines)
+    assert calls.log == [] and r["summary"] == {"auto": 0, "review": 2} and [f["value"] for f in r["fields"]] == ["", ""]
 
 
 def test_second_read_exception_marks_only_that_field(tmp_path, monkeypatch, cert_lines):

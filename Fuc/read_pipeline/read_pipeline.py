@@ -299,29 +299,29 @@ def value_box(L, value):
     return [round(min(r[0] for r in rs)), round(min(r[1] for r in rs)), round(max(r[2] for r in rs)), round(max(r[3] for r in rs))]
 
 
-def _b_decide(sp, first, ans2, page, model, proc, pages, lines_list, note=""):
+def _b_decide(sp, first, ans2, page, model, proc, pages, lines_list):
     try:
         second, failed = b_second(model, proc, pages[page], lines_list[page], sp, first, ans2), False
     except Exception as err:   # 두 번째 판독 실패: 그 칸만 사용자 확인
         if out_of_memory(err):
             raise
         second, failed = None, True
-    r = decide(sp, first, second, lines_list[page], path="B", second_failed=failed)
-    return {**r, "reason": note + r["reason"]}
+    return decide(sp, first, second, lines_list[page], path="B", second_failed=failed)
 
 
 def read_fields(fm, model, proc, ocr, pages, lines_list, check):
-    """등록 양식 읽기. 칸 상자가 있는 칸 = A경로(read_a_field), 없는 칸 = B경로(Qwen이 OCR 줄을 근거로)."""
+    """등록 양식 읽기. 칸 상자가 있는 칸 = A경로(read_a_field), 없는 칸 = B경로(Qwen이 OCR 줄을 근거로).
+    상자의 쪽이 문서에 없는 칸은 읽지 않고 빈 값·확인 필요(다른 쪽 사람의 값이 들어가지 않게, 결정 78)."""
     specs = fm["fields"]
-    note = {k: "칸 상자 쪽이 문서에 없음 — " for k, sp in specs.items()
-            if sp.get("box") and sp["box"]["page"] > len(pages)}
-    path = {k: "A" if sp.get("box") and k not in note else "B" for k, sp in specs.items()}
-    asked = [k for k in specs if path[k] == "B"]
+    asked = [k for k, sp in specs.items() if not sp.get("box")]
     got = joint_answers(model, proc, fm, {0: asked}, pages, lines_list, check) if asked else {}
     out, aligned = [], {}
     for key, sp in specs.items():
         check()
-        if key not in asked:
+        if sp.get("box") and sp["box"]["page"] > len(pages):
+            r = decide(sp, "", None, [], path="A")
+            out.append(_row(key, sp, {**r, "reason": "칸 상자 쪽이 문서에 없음 — " + r["reason"]}, 0, None, "A", []))
+        elif key not in asked:
             pi = sp["box"]["page"] - 1
             if pi not in aligned:
                 aligned[pi] = align_page(fm, pages[pi], lines_list[pi], pi + 1)
@@ -332,7 +332,7 @@ def read_fields(fm, model, proc, ocr, pages, lines_list, check):
                             to_page(m, box) if m else list(box), "A", lines_list[pi]))
         else:
             g = got.get(key, {})
-            r = _b_decide(sp, g.get("ans", ""), g.get("ans2"), 0, model, proc, pages, lines_list, note.get(key, ""))
+            r = _b_decide(sp, g.get("ans", ""), g.get("ans2"), 0, model, proc, pages, lines_list)
             out.append(_row(key, sp, r, 0, None, "B", lines_list[0]))
     return out
 
