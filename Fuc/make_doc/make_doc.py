@@ -15,7 +15,12 @@ WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), 
 
 
 def read_xlsx(path):
-    """xlsx 첫 시트 → 행 목록(글자). openpyxl 없이: 엑셀이 저장한 공유 문자열과 이 프로그램이 쓰는 inlineStr 둘 다 읽는다."""
+    """xlsx 첫 시트 → 행 목록(글자)."""
+    return read_sheets(path)[0]["rows"]
+
+
+def read_sheets(path):
+    """xlsx의 모든 시트(엑셀에 보이는 순서) → [{"name", "rows"(글자)}]. openpyxl 없이: 엑셀이 저장한 공유 문자열과 이 프로그램이 쓰는 inlineStr 둘 다 읽는다."""
     import xml.etree.ElementTree as ET
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     with zipfile.ZipFile(path) as z:
@@ -24,23 +29,29 @@ def read_xlsx(path):
             # 읽는 법 표시(<rPh>, 후리가나)는 빼고 본문 글자(<t>, <r><t>)만
             shared = ["".join((t.text or "") for t in [*si.findall(ns + "t"), *si.findall(f"{ns}r/{ns}t")])
                       for si in ET.fromstring(z.read("xl/sharedStrings.xml")).iter(ns + "si")]
-        sheet = sorted(n for n in z.namelist() if n.startswith("xl/worksheets/sheet"))[0]
-        rows = []
-        for row in ET.fromstring(z.read(sheet)).iter(ns + "row"):
-            cells = {}
-            for c in row.iter(ns + "c"):
-                col = re.match(r"[A-Z]+", c.get("r", "A"))[0]
-                idx = 0
-                for ch in col:
-                    idx = idx * 26 + ord(ch) - 64
-                v = c.find(ns + "v")
-                if c.get("t") == "s":
-                    cells[idx - 1] = shared[int(v.text)] if v is not None and v.text else ""
-                elif c.get("t") == "inlineStr":
-                    cells[idx - 1] = "".join(t.text or "" for t in c.iter(ns + "t"))
-                else:
-                    cells[idx - 1] = v.text if v is not None and v.text else ""
-            rows.append([cells.get(i, "") for i in range(max(cells) + 1)] if cells else [])
+        rel = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+        target = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))}
+        book = [(s.get("name"), target[s.get(rel)]) for s in ET.fromstring(z.read("xl/workbook.xml")).iter(ns + "sheet")]
+        return [{"name": name, "rows": _sheet_rows(ET.fromstring(z.read(t[1:] if t.startswith("/") else "xl/" + t)), ns, shared)} for name, t in book]
+
+
+def _sheet_rows(root, ns, shared):
+    rows = []
+    for row in root.iter(ns + "row"):
+        cells = {}
+        for c in row.iter(ns + "c"):
+            col = re.match(r"[A-Z]+", c.get("r", "A"))[0]
+            idx = 0
+            for ch in col:
+                idx = idx * 26 + ord(ch) - 64
+            v = c.find(ns + "v")
+            if c.get("t") == "s":
+                cells[idx - 1] = shared[int(v.text)] if v is not None and v.text else ""
+            elif c.get("t") == "inlineStr":
+                cells[idx - 1] = "".join(t.text or "" for t in c.iter(ns + "t"))
+            else:
+                cells[idx - 1] = v.text if v is not None and v.text else ""
+        rows.append([cells.get(i, "") for i in range(max(cells) + 1)] if cells else [])
     return rows
 
 

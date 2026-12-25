@@ -73,19 +73,19 @@ def test_rrn_label_keeps_exact_and_empty_values():
 
 @pytest.mark.parametrize("value", BAD_RRN)
 def test_misread_rrn_never_reaches_table_or_files(tmp_path, value):
-    """표와 저장 파일 세 형식 모두: 읽은 값 그대로인 칸, 직원이 고친 칸(처음 읽은 값에 남음), 직원이 그대로 확정한 칸."""
+    """표와 저장 파일 세 형식 모두: 읽은 값 그대로인 칸, 직원이 고친 칸, 직원이 그대로 확정한 칸."""
     from Fuc.export import export
     raw = {"label": "주민등록번호", "kind": "number", "value": value, "status": "review", "reason": "", "page": 1}
     edited = export.decide({**raw, "label": "대리인 주민등록번호"}, "850217-2345678", "edited")
     kept = export.decide({**raw, "label": "외국인등록번호"}, value, "confirmed", as_written=True)
     doc = {"source": ["a.pdf"], "doc_name": "위임장", "fields": [raw, edited, kept]}
-    want = [(HIDDEN, HIDDEN), ("850217-*******", HIDDEN), (HIDDEN, HIDDEN)]
-    tables = {"표": export.export_rows([doc])}
-    for p in export.export_files([doc], ["xlsx", "csv", "txt"], tmp_path / "out", force=True):
+    want = [HIDDEN, "850217-*******", HIDDEN]
+    tables = {"표": export.export_sheets([doc], "field")[0]["rows"]}
+    for p in export.export_files([doc], ["xlsx", "csv", "txt"], tmp_path / "out", force=True, shape="field"):
         tables[p.suffix] = export.read_rows(p)
     assert set(tables) == {"표", ".xlsx", ".csv", ".txt"}
     for name, rows in tables.items():
-        assert [(r[3], r[5]) for r in rows[1:]] == want, name
+        assert [r[3] for r in rows[1:]] == want, name
         assert "2345678" not in str(rows) and value not in str(rows), name
     assert doc["fields"][0]["value"] == value and edited["read_value"] == value     # 확인 화면·결과 JSON 값은 그대로
 

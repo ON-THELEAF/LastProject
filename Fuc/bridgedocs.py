@@ -46,7 +46,7 @@ import Fuc.read_pipeline.read_pipeline  # noqa: E402,F401
 from DB.storage import ROOT, count_trial, custom_forms, custom_path, custom_types, delete_custom_type, forms_dir, save_custom_type, save_result  # noqa: E402,F401
 from DB.forms import propose_form  # noqa: E402,F401
 from Fuc.hallucination_check.hallucination_check import DATE_ANY, DATE_FORMS, EN_MON, OCR_DET, ZOOM_Q, _MON, any_dates, dates_in, format_ok, occurrences, share_sum_ok, spaced, squash, zoom_raw  # noqa: E402,F401
-from Fuc.make_doc.make_doc import KIND_HINT, KV_LINE, SLOT, SLOT_PART, TXT_SEPS, WIN_RESERVED, read_table, read_text_any, read_txt_table, read_xlsx, template_slots  # noqa: E402,F401
+from Fuc.make_doc.make_doc import KIND_HINT, KV_LINE, SLOT, SLOT_PART, TXT_SEPS, WIN_RESERVED, read_table, read_text_any, read_sheets, read_txt_table, read_xlsx, template_slots  # noqa: E402,F401
 from Fuc.path_a_ocr.path_a_ocr import HERE, lines_xy, make_ocr, ocr_items  # noqa: E402,F401
 from Fuc.path_b_vlm.path_b_vlm import HERE, OCR_NOTE, ask, garbled, load, with_ocr  # noqa: E402,F401
 from Fuc.pdf_text.pdf_text import PUA, TH, _dedupe, _join, _mark_flat, _mark_struck, _mark_watermark, _union_area, chars_of, diagnose_page, extract_text_layer, is_bad, is_hangul, is_pua, text_items, usable  # noqa: E402,F401

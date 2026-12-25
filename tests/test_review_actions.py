@@ -78,8 +78,8 @@ def test_history_keeps_every_decision():
 def test_preview_rows_equal_file_and_are_masked(tmp_path):
     docs = [{"source": ["a.png"], "doc_name": "신청서", "fields": [F("주민등록번호", "840309-1472323", "auto")]}]
     path = export.export_files(docs, ["xlsx"], tmp_path / "결과")[0]
-    assert [[str(c or "") for c in r] for r in export.export_rows(docs)] == export.read_rows(path)
-    assert "1472323" not in str(export.export_rows(docs))
+    assert [[str(c or "") for c in r] for r in export.export_sheets(docs)[0]["rows"]] == export.read_rows(path)
+    assert "1472323" not in str(export.export_sheets(docs))
 
 
 # ── 주소 띄어쓰기 (결정 71)

@@ -95,7 +95,7 @@ svc = DesktopService(models)
 | `unpicked()` / `save_unpicked(off)` | 양식마다 지난번에 뺀 칸 이름. 등록 양식만 기억해요 |
 | `preview_groups(files)` / `read_start(files, separate)` | 한 문서로 묶일 파일들 / `separate`의 파일은 묶지 않고 따로 읽기 |
 | `cancel_current(path)` / `cancel_all()` | 첫 파일이 `path`인 문서만 취소(`skipped` 소식, 대기는 계속) / 모두 취소 |
-| `export_rows(docs)` | 내보낼 파일과 똑같은 줄(가릴 값은 가림). 내보내기 화면의 표(결정 73) |
+| `export_sheets(docs, shape)` | 엑셀에 저장될 시트들 `[{name, rows}]`(머리줄 포함, 가릴 값은 가림). 내보내기 화면의 표(결정 73·88). `shape`: `"doc"` 문서당 한 줄(기본) · `"field"` 칸당 한 줄 |
 | `undo(field)` / `review_left(docs)` | 되돌리기 / 남은 확인 칸 수 |
 
 화면 규칙(2026-10-28 사용자 결정):
@@ -112,14 +112,15 @@ svc = DesktopService(models)
 
 ## 3. 내보내기
 
-`export(docs, kinds, path_stem, append=False, sep="\t", force=False, only=None)`:
+`export(docs, kinds, path_stem, append=False, sep="\t", force=False, only=None, mask=None, shape="doc")`:
+- `shape`: `"doc"`는 문서 하나가 한 줄(열: 파일, 문서 종류, 칸 이름들, 확인 필요 칸), `"field"`는 칸 하나가 한 줄(열: 파일, 문서 종류, 항목, 값, 상태, 확인 사유, 쪽). 현재 값만 넣고 처음 읽은 값은 결과 JSON에만 남아요. 엑셀은 양식마다 시트를 나누고, CSV·TXT는 한 표에 모아요(결정 88).
 - `kinds`: `"xlsx"`, `"csv"`, `"txt"` 중 하나 이상. `sep`: TXT 구분 기호(탭·쉼표 `,`·세미콜론 `;`·세로줄 `|`, 사용자가 고름).
 - `only`: 이 칸 이름들만 내보내요. 문서 두 건 이상을 한 파일로 묶을 때 사용자가 고른 칸이에요(목록은 `field_labels(docs)`).
 - 파일은 임시 파일에 먼저 쓰고 성공하면 원래 파일과 바꿔요(이어 붙이다 실패해도 원래 파일은 그대로).
-- **저장할 때마다 사용자에게 물어보세요.** 새 파일로 할지, 기존 파일에 이어 붙일지(`append=True`, 파일 고르기 창)요. 이어 붙이기는 같은 문서 종류이고 이 프로그램이 내보낸 파일일 때만 돼요. 아니면 `ValueError`를 내요.
+- **저장할 때마다 사용자에게 물어보세요.** 새 파일로 할지, 기존 파일에 이어 붙일지(`append=True`, 파일 고르기 창)요. 이어 붙이기는 같은 문서 종류이고 열(모양과 칸)이 같으며 이 프로그램이 내보낸 파일일 때만 돼요. 직원이 시트를 더한 엑셀은 거절해요. 아니면 `ValueError`를 내요.
 - 이어 붙이기에서 여러 형식을 고르면, 형식마다 같은 이름의 기존 파일이 모두 있어야 해요(없으면 "이어 붙일 파일이 없어요"). 내보낸 파일 내용은 `read_rows(path)`로 읽어요.
 - **JSON은 내보내지 않아요.** JSON을 원하는 사용자에게는 `json_folders(docs)`가 돌려주는 폴더를 알려 주세요. `"json"`을 넘기면 그 폴더를 적은 `ValueError`가 와요.
-- `mask`: 개인정보 가리기 `{"rrn": 주민·외국인등록번호 뒷자리, "phone": 전화 가운데, "account": 계좌(끝 4자리만 남김)}`. 안 넘기면 `{"rrn": True, "phone": False, "account": False}`. 값 열과 처음 읽은 값 열을 같이 가려요. 확인 화면 값과 결과 JSON은 그대로예요(FEAT-040, 화면 옵션은 2-B).
+- `mask`: 개인정보 가리기 `{"rrn": 주민·외국인등록번호 뒷자리, "phone": 전화 가운데, "account": 계좌(끝 4자리만 남김)}`. 안 넘기면 `{"rrn": True, "phone": False, "account": False}`. 두 모양에 똑같이 써요. 확인 화면 값과 결과 JSON은 그대로예요(FEAT-040, 화면 옵션은 2-B).
 - 가린 사본: `from Fuc.redact.redact import masked_copy; masked_copy([원본 경로…], 저장할 PDF 경로, mask, ocr)` → `(PDF 경로, 칠한 곳 수)`. 글자 층·메타데이터 없는 그림 PDF이고 원본은 바꾸지 않아요. 칠한 곳이 0이면 "가릴 곳을 찾지 못했어요 — 사본을 직접 확인하세요"를 보여 주세요.
 - 확인 필요 칸이 남아 있으면 `ValueError("남은 확인 N칸 …")`를 내요. 화면은 먼저 "남은 확인 N칸이 있어요. 그래도 내보낼까요?"라고 묻고, 사용자가 승인하면 `force=True`로 불러요.
 

@@ -29,6 +29,7 @@ export type Doc = {
   fields: Field[];
 };
 
+export type Sheet = { name: string; rows: (string | number | null)[][] }; // 엑셀 시트 하나(머리줄 포함)
 export type PageImage = { src: string; w: number; h: number };
 
 export type Template = {

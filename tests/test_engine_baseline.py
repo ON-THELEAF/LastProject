@@ -61,7 +61,7 @@ def test_csv_and_txt_are_utf8_with_bom(tmp_path):
 
 def test_xlsx_round_trip(tmp_path):
     rows = [["항목", "값"], ["금액", "320,000,000"]]
-    export.write_xlsx(rows, tmp_path / "x.xlsx")
+    export.write_xlsx([{"name": "표", "rows": rows}], tmp_path / "x.xlsx")
     assert bd.read_table(tmp_path / "x.xlsx") == rows
 
 

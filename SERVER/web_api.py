@@ -178,12 +178,12 @@ class Api:
         return folders[0]
 
     # ── 내보내기 ──
-    def export_rows(self, docs: list[dict]) -> list[list]:
-        """파일에 저장될 줄 그대로(머리줄 포함, 가릴 값은 가림). 내보내기 화면의 표(결정 73)."""
-        return self.svc.export_rows(docs)
+    def export_sheets(self, docs: list[dict], shape: str) -> list[dict]:
+        """엑셀에 저장될 시트들 그대로(머리줄 포함, 가릴 값은 가림). 내보내기 화면의 표(결정 73·88)."""
+        return self.svc.export_sheets(docs, shape)
 
     def export(self, docs: list[dict], kinds: list[str], append: bool, split: bool, review_file: bool,
-               force: bool) -> list[str] | None:
+               force: bool, shape: str = "doc") -> list[str] | None:
         """저장 위치를 물은 뒤 내보낸다. 취소하면 None. split: 문서 종류마다 파일 따로. review_file: 확인 필요 칸만 따로 한 파일 더."""
         if not docs:
             raise ValueError("내보낼 문서가 없어요 — 먼저 문서를 읽으세요")
@@ -207,12 +207,12 @@ class Api:
         made = []
         for kind_name, ds in groups.items():
             target = stem.with_name(f"{stem.name}_{kind_name}") if kind_name else stem
-            made += self.svc.export(ds, kinds, target, append=append, sep="|", force=True)
+            made += self.svc.export(ds, kinds, target, append=append, sep="|", force=True, shape=shape)
         if review_file:
             review = [{**d, "fields": [f for f in d["fields"] if f["status"] == "review"]} for d in docs]
             review = [d for d in review if d["fields"]]
             if review:
-                made += self.svc.export(review, kinds, stem.with_name(f"{stem.name}_확인필요"), sep="|", force=True)
+                made += self.svc.export(review, kinds, stem.with_name(f"{stem.name}_확인필요"), sep="|", force=True, shape=shape)
         return [str(p) for p in made]
 
     # ── 문서 관리(양식) ──
