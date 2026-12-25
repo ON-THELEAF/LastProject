@@ -20,8 +20,9 @@ offline.ensure_offline()   # torch·transformers·paddle을 불러오기 전에(
 from PySide6.QtCore import QThread, QTimer, Qt  # noqa: E402
 
 import bridgedocs as bd  # noqa: E402
-from DB import storage  # noqa: E402
+from DB import forms, storage  # noqa: E402
 from Fuc.export import export  # noqa: E402
+from Fuc.read_pipeline.read_pipeline import read_blank  # noqa: E402
 from worker import Engine, ReadJob  # noqa: E402
 
 
@@ -154,17 +155,22 @@ class DesktopService:
         """사용자가 확정한 새 문서 종류: {종류 이름: [칸 이름]}."""
         return bd.custom_types()
 
-    def save_custom_type(self, name: str, labels: list[str], kinds: dict | None = None, boxes: dict | None = None,
-                         words: list[str] | None = None, trial: bool = False) -> dict:
-        """읽기 결과의 new_type이 True인 문서: 사용자가 칸 목록을 고치고 확정하면 저장한다. 다음에 같은 종류는 이 칸들을 읽는다.
-        양식 등록 제안(propose_form)을 관리자가 고쳐 저장할 때는 boxes·words와 trial=True(처음 5건 자동 확정 안 함)."""
+    def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
+        """새 양식 등록(결정 93). 빈 서식(blank_form)이나 등록 제안(propose_form)의 anchors를 받는다. 늘 시험 기간으로 시작한다."""
         try:
-            return bd.save_custom_type(name, labels, kinds, boxes=boxes, words=words, trial=trial)
+            return forms.register_form(name, fields, anchors, remove)
         except OSError as err:
-            raise ValueError(f"새 문서 종류를 저장할 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
+            raise ValueError(f"양식을 저장할 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
+
+    def blank_form(self, files: list[Path]) -> tuple[list, list[dict]]:
+        """빈 서식 파일 → (쪽 이미지 목록, 인쇄 글자 위치)."""
+        ok, bad = self._check_read(files)
+        if bad:
+            raise ValueError(f"{Path(bad[0][0]).name}: {bad[0][1]}")
+        return read_blank(ok, self.engine.get()[2])
 
     def delete_custom_type(self, name: str) -> dict:
-        """확정해 둔 새 문서 종류를 지운다. 고치려면 save_custom_type을 같은 이름으로 다시 부른다(덮어씀)."""
+        """확정해 둔 새 문서 종류를 지운다. 고치려면 지우고 다시 등록한다."""
         try:
             return bd.delete_custom_type(name)
         except OSError as err:
@@ -173,10 +179,8 @@ class DesktopService:
     unpicked = staticmethod(storage.unpicked)
     save_unpicked = staticmethod(storage.save_unpicked)
 
-    @staticmethod
-    def propose_form(doc: dict) -> dict:
-        """확인을 끝낸 양식 모름 문서 → 새 양식 등록 제안(SPEC-020). 화면이 상자를 고친 뒤 save_custom_type(..., trial=True)."""
-        return bd.propose_form(doc)
+    propose_form = staticmethod(forms.propose_form)
+    box_printed = staticmethod(forms.box_printed)
 
     @staticmethod
     def save_doc(doc: dict) -> None:

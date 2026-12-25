@@ -14,6 +14,12 @@ def _key(t):
     return re.sub(r"\W", "", t or "")
 
 
+def usable_anchors(anchors, page):
+    """그 쪽에서 자리 맞추기에 쓸 수 있는 글자 수: 한 번만 나오는 2자 이상 글자(_pairs와 같은 기준)."""
+    keys = [_key(a["text"]) for a in anchors if a.get("page", 1) == page]
+    return sum(len(k) >= 2 and keys.count(k) == 1 for k in keys)
+
+
 def _pairs(lines, anchors, page, size):
     """(등록 좌표 px, 페이지 좌표 px) 짝. 양쪽 모두 한 번만 나오는 글자(2자 이상)만 쓴다."""
     w, h = size

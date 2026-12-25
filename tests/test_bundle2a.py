@@ -38,7 +38,9 @@ def test_custom_form_keeps_box_and_old_format():
 def test_save_custom_type_stores_boxes(tmp_path, monkeypatch):
     monkeypatch.setenv("BD_CUSTOM", str(tmp_path / "forms.json"))
     box = {"page": 1, "x0": .1, "y0": .1, "x1": .4, "y1": .15}
-    storage.save_custom_type("출장 신청서", ["신청자", "출장지"], boxes={"신청자": box, "출장지": {"page": 1}})
+    with pytest.raises(ValueError, match="'출장지' 칸의 상자"):
+        storage.save_custom_type("출장 신청서", ["신청자", "출장지"], boxes={"신청자": box, "출장지": {"page": 1}})
+    storage.save_custom_type("출장 신청서", ["신청자", "출장지"], boxes={"신청자": box})
     saved = json.loads((tmp_path / "forms.json").read_text(encoding="utf-8"))["출장 신청서"]
     assert saved[0]["box"] == box and "box" not in saved[1]
     assert storage.custom_forms()["출장 신청서"]["fields"]["신청자"]["box"] == box

@@ -16,6 +16,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 
+from Fuc.view.view import image_payload
+
 UPLOADS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BridgeDocs" / "uploads"
 
 
@@ -175,8 +177,32 @@ class Api:
         self._check_result_path(doc)
         self.svc.save_doc(doc)
 
-    def save_custom_type(self, name: str, labels: list[str], kinds: dict | None = None) -> dict:
-        return self.svc.save_custom_type(name, labels, kinds)
+    # ── 양식 등록(FEAT-038·SPEC-020). shortcut: 지금은 누구나 등록할 수 있다, 로그인(FEAT-034)이 들어가면 관리자만 ──
+    def blank_form(self, files: list[str]) -> dict:
+        """올린 빈 서식 → {"pages": 쪽 이미지, "anchors": 인쇄 글자 위치}. 올린 파일은 읽자마자 지운다(성공·실패 모두)."""
+        paths = [Path(f).resolve() for f in files]
+        if not all(p.is_relative_to(UPLOADS.resolve()) for p in paths):
+            raise ValueError("올린 파일만 등록할 수 있어요")
+        try:
+            if not self._read_lock.acquire(blocking=False):     # OCR을 읽기 작업과 같이 쓰지 않는다
+                raise ValueError("문서를 읽는 중이에요 — 끝난 뒤 서식을 다시 넣어 주세요")
+            try:
+                pages, anchors = self.svc.blank_form(paths)
+            finally:
+                self._read_lock.release()
+        finally:
+            for p in paths:
+                p.unlink(missing_ok=True)
+        return {"pages": [image_payload(pg, 1240) for pg in pages], "anchors": anchors}
+
+    def propose_form(self, doc: dict) -> dict:
+        return self.svc.propose_form(doc)
+
+    def box_printed(self, fields: list[dict], anchors: list[dict]) -> dict:
+        return self.svc.box_printed(fields, anchors)
+
+    def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
+        return self.svc.register_form(name, fields, anchors, remove)
 
     def open_json_folder(self, docs: list[dict]) -> str:
         folders = self.svc.json_folders(docs) or [str(self.svc.default_out_dir())]

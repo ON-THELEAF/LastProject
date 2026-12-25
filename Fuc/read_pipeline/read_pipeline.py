@@ -16,7 +16,7 @@ from PIL import Image, ImageOps  # noqa: E402
 #       → 두 번째 판독 + 페이지 글자 대조(verify.decide) → JSON
 
 # 문서 양식은 코드에 두지 않는다: 관리자가 등록한 사용자 양식(storage.custom_forms)만 쓴다. 기본 양식 6종은 2026-12-02에 지웠다
-from DB.forms import custom_form, joint_item, question  # noqa: E402
+from DB.forms import custom_form, joint_item, page_anchors, question  # noqa: E402
 
 
 MAX_SIDE = 1754      # 이미지 파일의 긴 변이 이보다 크면 줄인다(A4 150dpi와 같은 크기, PDF와 같은 해상도로 읽는다. 결정 70)
@@ -75,10 +75,22 @@ def read_pages(paths, ocr, deskew=False):
             pages.append(preprocess(img)[0] if deskew else img); lines_list.append(None); routes.append("ocr")
     for i, pg in enumerate(pages):
         if lines_list[i] is None:
-            tmp = Path(tempfile.gettempdir()) / "_bd_page.png"
-            pg.save(tmp)
-            lines_list[i] = lines_xy(ocr_items(ocr, tmp))
+            lines_list[i] = ocr_lines(ocr, pg)
     return pages, lines_list, routes
+
+
+def ocr_lines(ocr, img):
+    """쪽 이미지 → 글자 줄. OCR에 넘긴 임시 그림은 바로 지운다."""
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d) / "page.png"
+        img.save(tmp)
+        return lines_xy(ocr_items(ocr, tmp))
+
+
+def read_blank(paths, ocr):
+    """빈 서식 파일 → (쪽 이미지 목록, 인쇄 글자 위치). PDF도 그림으로 읽는다: 나중에 올 스캔과 글자가 같은 모양으로 나뉘게."""
+    pages = load_pages(paths)
+    return pages, page_anchors([ocr_lines(ocr, pg) for pg in pages], [pg.size for pg in pages])
 
 
 JOINT_PRE = ("이것은 문서 이미지에 인쇄·기재된 글자를 그대로 옮겨 적는 작업입니다. 아래 항목마다 값을 찾아 "
@@ -243,8 +255,8 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None
     check()
     base = {"source": [Path(p).name for p in paths], "files": [str(Path(p).resolve()) for p in paths], "deskew": deskew,
             "route": routes, "pages": len(lines_list), "doc_type": "custom",
-            # 양식 등록 제안(SPEC-020)에 쓴다: 쪽 크기와 쪽 글자 줄(결과 JSON에만, 양식에는 값 줄을 빼고 저장)
-            "page_sizes": [list(p.size) for p in pages], "page_words": [[L["text"] for L in lines or []] for lines in lines_list]}
+            # 양식 등록 제안(SPEC-020)에 쓴다: 쪽 크기와 글자 위치(결과 JSON에만, 양식에는 값을 빼고 저장)
+            "page_sizes": [list(p.size) for p in pages], "page_anchors": page_anchors(lines_list, [p.size for p in pages])}
     forms = custom_forms()
     name, ranked = match_form(lines_list, forms)
     if form is not None:
