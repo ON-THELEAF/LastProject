@@ -22,6 +22,8 @@ R_FORMAT = "번호 형식이 맞지 않음 — 확인하세요"
 R_DATE = "날짜 형식이 맞지 않음 — 확인하세요"
 R_AMOUNT = "금액 형식이 맞지 않음 — 확인하세요"
 R_CHECK = "번호 검증 숫자가 맞지 않음 — 확인하세요"
+R_NAME = "이름 뒤에 다른 글자가 붙음 — 확인하세요"
+R_ADDR = "주소 숫자가 붙어 있음 — 확인하세요"
 R_OCR_QWEN = "OCR 오독 의심(Qwen 불일치) — 확인하세요"
 
 # 번호 칸 형식(2026-12-02 사용자 결정, FEAT-022 예외): 숫자와 '-'만, 자릿수 모양이 맞아야 한다.
@@ -107,6 +109,19 @@ def is_address(spec):
     return bool(re.search(ADDR_LABEL, spec["label"]))
 
 
+NAME_TAIL = re.compile(r"[가-힣][^가-힣]+$")
+ADDR_STUCK = re.compile(r"[로길]\s*\d{5,}|\d{4,}\s*[동층]")
+
+
+def stuck_problem(spec, value):
+    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76) 또는 ''. 자동 확정만 막는다: format_problem에 넣으면 [전체 확정]·[승인]도 막힌다."""
+    if spec["kind"] == "name" and NAME_TAIL.search(value.strip()):
+        return R_NAME
+    if is_address(spec) and ADDR_STUCK.search(value):
+        return R_ADDR
+    return ""
+
+
 def same_value(spec, a, b):
     """두 판독값이 같은가. 주소 칸은 띄어쓰기·쉼표 차이를 같은 값으로 본다(2026-12-02 사용자 결정, 저장 값은 그대로)."""
     kind = spec["kind"]
@@ -135,6 +150,8 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
     empty = value.strip() in ("", "없음")
     page = not empty and bool(occurrences(kind, value, lines or []))
     sec = False if second_failed or second is None or empty else same_value(spec, first, second)
+    second_v = clean(kind, second, spec) if second else ""
+    final = qwen_spacing(spec, value, second_v)      # 저장할 값. 아래 검사 중 stuck_problem만 이 값으로 본다
     if empty:
         reason = R_EMPTY
     elif format_problem(spec, value):
@@ -145,13 +162,13 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
         reason = R_SECOND
     elif not page:
         reason = R_PAGE
+    elif stuck_problem(spec, final):
+        reason = stuck_problem(spec, final)
     elif path == "B":
         reason = R_B
     else:
         reason = ""
     review = bool(reason)
-    second_v = clean(kind, second, spec) if second else ""
-    value = qwen_spacing(spec, value, second_v)      # 판정이 끝난 뒤 저장 값만 바꾼다
-    cands = list(dict.fromkeys(v for v in (value, second_v if format_ok(kind, second_v, spec) else "") if v)) if review else []
-    return {"value": value, "status": "review" if review else "auto", "reason": reason,
+    cands = list(dict.fromkeys(v for v in (final, second_v if format_ok(kind, second_v, spec) else "") if v)) if review else []
+    return {"value": final, "status": "review" if review else "auto", "reason": reason,
             "checks": {"second": sec, "page": page}, "candidates": cands}

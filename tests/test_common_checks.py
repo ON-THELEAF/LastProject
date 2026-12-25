@@ -43,6 +43,42 @@ def test_bad_date_sends_to_review_without_changing_value():
     assert r["status"] == "review" and "날짜" in r["reason"] and r["value"] == "2026-02-30"   # 기존 clean()의 표기 정리만, 날짜를 고치지 않음
 
 
+# ── 이름에 붙은 글자·주소의 붙은 숫자(결정 76): 자동 확정만 막는다 ──
+NAME, ADDR = {"label": "후견인 성명", "kind": "name"}, {"label": "신청인 주소", "kind": "text"}
+
+
+@pytest.mark.parametrize("spec,value,word", [
+    (NAME, "김하늘i", "이름"), (NAME, "김하늘 1", "이름"), (NAME, "김하늘.", "이름"),
+    (ADDR, "제주시 연북로334105동 805호", "주소"), (ADDR, "제주시 연북로 33410 805호", "주소"),
+    (ADDR, "제주시 연북로123번길45101", "주소"), (ADDR, "제주시 연북로 9804층", "주소"), (ADDR, "제주시 연북로 12, 9804 층", "주소"),
+    (NAME, "김하늘", ""), (NAME, " 김하늘 ", ""), (NAME, "김 하늘", ""), (NAME, "주식회사 가나다", ""),
+    (ADDR, "제주시 연북로 334 105동 805호", ""), (ADDR, "제주시 연북로123번길 45", ""), (ADDR, "제주시 연북로 980, 4층", ""),
+    (ADDR, "제주시 연북로 1234", ""), (ADDR, "제주시 연북로 12 1105호", ""),
+    ({"label": "비고", "kind": "text"}, "연북로334105동", ""),        # 주소 칸이 아님
+    ({"label": "상호", "kind": "text"}, "가나다i", ""),               # 이름 종류가 아님
+])
+def test_stuck_letters_or_digits_block_auto(spec, value, word):
+    from Fuc.export.export import value_problem
+    r = decide(spec, value, value, L([value]), path="A")
+    assert r["status"] == ("review" if word else "auto") and r["reason"].startswith(word)
+    assert r["value"] == value.strip()                  # 값은 고치지 않는다
+    assert value_problem(spec, value) == ""             # [전체 확정]·[승인]의 경고에는 넣지 않는다
+
+
+def test_stuck_address_is_judged_after_qwen_spacing():
+    """두 번째 판독의 띄어쓰기로 제대로 띄어진 주소는 자동 확정으로 남는다(결정 71 → 76)."""
+    good = "제주시 연북로 334 105동 805호"
+    r = decide(ADDR, "제주시연북로334105동805호", good, L(["제주시연북로334105동805호"]), path="A")
+    assert (r["status"], r["value"]) == ("auto", good)
+
+
+def test_stuck_check_keeps_earlier_reason():
+    from Fuc.hallucination_check.verify import stuck_problem
+    assert stuck_problem(NAME, "가나다(주)")        # 이 모양은 decide에서 페이지 대조에 먼저 걸린다
+    r = decide(NAME, "김하늘i", "박바다", L(["김하늘i"]), path="A")
+    assert r["reason"].startswith("두 번째 판독 값이 다름")
+
+
 # ── OCR 후보(FEAT-039): CTC prefix beam search ──
 def test_ctc_candidates_sum_paths_and_rank():
     """'가'와 '각'이 헷갈린 줄: 같은 글로 접히는 경로 확률을 더해 순서대로 낸다."""
