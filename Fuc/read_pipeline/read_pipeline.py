@@ -263,11 +263,11 @@ def _row(key, sp, r, page, box, path, lines):
 
 
 def value_box(L, value):
-    """줄 안에서 값 글자 자리만큼 자른 상자 [x0, y0, x1, y1](라벨 뺌). 줄 글에 값이 그대로 없으면 줄 전체.
+    """줄 안에서 값 글자 자리만큼 자른 상자 [x0, y0, x1, y1](라벨 뺌). 줄 글에 값이 없거나 두 번 이상 나오면(어느 자리인지 모름) 줄 전체.
     shortcut: 표기를 정리한 값(날짜 '2026-10-31' 등)은 줄 전체로 둔다, 관리자가 상자를 고치면 된다."""
     parts, text, offs = line_parts(L)
-    m = re.search(r"\s*".join(map(re.escape, re.sub(r"\s", "", value))), text)
-    rs = span_rects(parts, offs, m.start(), m.end(), pad=0) if m else []
+    ms = list(re.finditer(r"\s*".join(map(re.escape, re.sub(r"\s", "", value))), text))
+    rs = span_rects(parts, offs, ms[0].start(), ms[0].end(), pad=0) if len(ms) == 1 else []
     if not rs:
         return [round(L[k]) for k in ("x0", "y0", "x1", "y1")]
     return [round(min(r[0] for r in rs)), round(min(r[1] for r in rs)), round(max(r[2] for r in rs)), round(max(r[3] for r in rs))]

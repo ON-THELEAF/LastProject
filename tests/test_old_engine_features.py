@@ -58,3 +58,12 @@ def test_masked_copy_paints_rrn_on_old_engine(tmp_path):
     assert n == 1 and len(pdfium.PdfDocument(out)) == 1
     pdf = pdfium.PdfDocument(out)
     assert pdf[0].get_textpage().get_text_range().strip() == ""      # 그림만 담은 PDF(글자 없음)
+
+
+def test_value_box_whole_line_when_value_repeats():
+    """값 글자가 줄에 두 번 이상 나오면 어느 자리인지 모르므로 줄 전체(확인 화면에서 엉뚱한 자리를 보지 않게)."""
+    P = lambda t, x: {"text": t, "x0": x, "y0": 0, "x1": x + 10 * len(t), "y1": 20}
+    line = {"text": "제1호 … 1", "x0": 0, "y0": 0, "x1": 110, "y1": 20, "parts": [P("제1호", 0), P("…", 50), P("1", 100)]}
+    assert rp.value_box(line, "1") == [0, 0, 110, 20]
+    one = {"text": "성명 김하늘", "x0": 0, "y0": 0, "x1": 90, "y1": 20, "parts": [P("성명", 0), P("김하늘", 60)]}
+    assert rp.value_box(one, "김하늘") == [60, 0, 90, 20]
