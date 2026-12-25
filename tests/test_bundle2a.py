@@ -1,5 +1,6 @@
 """작업 묶음 2-A: 칸 상자, A/B 경로, 두 조건 판정 (계획: docs/superpowers/plans/2026-12-01-bundle2a-engine.md)."""
 import json
+import time
 
 import pytest
 
@@ -424,3 +425,26 @@ def test_address_value_kept_as_read():
     r = decide({"label": "주소", "kind": "text"}, "중구 세종대로 110, 3층", "중구 세종대로110 3층",
                L(["주소 중구 세종대로 110, 3층"]), path="A")
     assert r["status"] == "auto" and r["value"] == "중구 세종대로 110, 3층"
+
+
+def test_same_file_name_in_later_job_does_not_overwrite_result(tmp_path, monkeypatch):
+    import web_api
+    monkeypatch.setattr(web_api, "UPLOADS", tmp_path / "up")
+    monkeypatch.setenv("BD_OUT", str(tmp_path / "out"))
+    from service import DesktopService
+
+    class Engine:
+        def get(self):
+            return None, None, None
+    svc = DesktopService(tmp_path, engine=Engine(), process=lambda paths, *a, **k: {"fields": [], "source": [str(paths[0])]})
+    monkeypatch.setattr(svc, "status", lambda: {"models_ok": True})
+    api = web_api.Api(svc)
+    for batch in ("a", "b"):
+        n = len(api.events)
+        api.read_start([api.save_upload(batch, "신청서.png", b"x")])
+        for _ in range(200):
+            if any(e["type"] == "finished" for e in api.events[n:]):
+                break
+            time.sleep(0.02)
+    names = [Path(e["doc"]["json_path"]).name for e in api.events if e["type"] == "done"]
+    assert names == ["신청서.json", "신청서 (2).json"]

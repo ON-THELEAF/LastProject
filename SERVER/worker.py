@@ -65,6 +65,7 @@ class ReadJob(QObject):
         self.engine = engine
         self.process = process or bd.process_document
         self._cancel = threading.Event()
+        self.used = set()       # 이미 쓴 결과 이름. 서버는 작업끼리 같은 묶음을 쓴다(나중 작업이 확인 중인 결과를 덮어쓰지 않게)
 
     def cancel(self) -> None:
         """지금 읽는 문서도 바로 멈춘다(그 문서 결과는 버림). 이미 끝난 문서의 JSON은 남는다."""
@@ -99,7 +100,6 @@ class ReadJob(QObject):
             for paths in self.groups:
                 self._fail(self._stem(paths), f"모델을 불러오지 못함 — {err}")
             return
-        used = set()
         for i, paths in enumerate(self.groups, 1):
             if self._cancel.is_set():
                 return
@@ -121,10 +121,10 @@ class ReadJob(QObject):
             if self._cancel.is_set():     # 읽는 도중 취소: 이 문서 결과는 버린다
                 return
             name, n = stem, 1
-            while name in used:   # 다른 폴더의 같은 이름 파일이 결과를 덮어쓰지 않게
+            while name in self.used:   # 다른 폴더의 같은 이름 파일이 결과를 덮어쓰지 않게
                 n += 1
                 name = f"{stem} ({n})"
-            used.add(name)
+            self.used.add(name)
             target = self.out_dir / f"{name}.json"
             try:
                 self.out_dir.mkdir(parents=True, exist_ok=True)

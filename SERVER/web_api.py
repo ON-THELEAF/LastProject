@@ -32,6 +32,7 @@ class Api:
         self.svc = svc
         self.events: list[dict] = []          # 읽기 작업 소식(화면이 since로 이어서 가져감)
         self.jobs: list = []
+        self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
         self._read_lock = threading.Lock()    # 읽기 작업은 한 번에 하나(뒤에 넣은 작업은 기다림)
         self._dialog_lock = threading.Lock()
         # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
@@ -77,6 +78,7 @@ class Api:
         ok, bad = self.svc._check_read(files)       # 읽을 파일이 없거나 모델이 없으면 ValueError
         job = self.svc._make_job(ok, self.svc.default_out_dir(), False)
         job.rejected = [(Path(f).name, r) for f, r in bad]
+        job.used = self.used_names
         add = self.events.append
         job.progress.connect(lambda t: add({"type": "progress", "text": t}), Qt.DirectConnection)
         job.doc_done.connect(lambda d: add({"type": "done", "doc": d}), Qt.DirectConnection)
@@ -98,7 +100,7 @@ class Api:
             job.cancel()
 
     def page_images(self, doc: dict) -> list[dict]:
-        return self.svc.page_images(doc)
+        return self.svc.page_images(doc, 1240)      # A4 150dpi 너비: 값 자리를 확대해도 읽히게
 
     def decide(self, field: dict, value: str, status: str) -> dict:
         return self.svc.decide(field, value, status)
@@ -139,7 +141,7 @@ class Api:
             picked = self._dialog("askopenfilename", initialdir=out, title="이어 붙일 파일 고르기", filetypes=types)
         else:
             picked = self._dialog("asksaveasfilename", initialdir=out, initialfile="추출 결과", title="저장할 이름 정하기",
-                                  filetypes=types)
+                                  filetypes=types, defaultextension=f".{kinds[0]}" if kinds else "")   # 확장자가 있어야 저장 창이 덮어쓸지 묻는다
         if not picked:
             return None
         stem = Path(picked).with_suffix("") if Path(picked).suffix.lower() in (".xlsx", ".csv", ".txt") else Path(picked)

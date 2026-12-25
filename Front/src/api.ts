@@ -12,6 +12,7 @@ export type Field = {
   compare: string;
   page: number | null;
   line_box: number[] | null;
+  source_of_box: "상자" | "AI"; // 위치 출처
   read_value?: string;
 };
 
@@ -92,7 +93,10 @@ export const STATUS_LABEL: Record<Status, string> = {
   edited: "사용자 수정",
 };
 
-export const READ_EXT = /\.(pdf|png|jpe?g|docx)$/i;
+export const READ_EXT = /\.(pdf|png|jpe?g)$/i;
+export const DOCX_REJECT = "이 파일은 읽을 수 없어요. Word에서 PDF로 저장한 뒤 넣어 주세요.";
 export const DATA_EXT = /\.(csv|txt|xlsx|json)$/i;
 export const stem = (path: string) => path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
 export const reviewCount = (doc: Doc) => doc.fields.filter((f) => f.status === "review").length;
+
+export const reasonText = (f: Field) => f.reason.replace(" — 확인하세요", "");

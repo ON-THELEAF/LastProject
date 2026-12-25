@@ -52,7 +52,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
       <div className="manager-toolbar">
         <div>
           <h1>문서 관리</h1>
-          <p>여기에 등록된 문서 양식만 문서 만들기에서 사용할 수 있어요.</p>
+          <p>워드 양식(.docx)을 모아 두는 곳이에요. 문서 만들기는 준비 중이에요.</p>
         </div>
         <div>
           <Button onClick={() => (current ? setDeleting(true) : report("지울 양식을 고르세요"))} danger>

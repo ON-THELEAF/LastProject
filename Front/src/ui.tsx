@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 export type Screen =
   | "home"
   | "reader"
+  | "pick"
   | "verify"
   | "export"
   | "documents"
