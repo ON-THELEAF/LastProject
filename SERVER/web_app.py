@@ -104,6 +104,8 @@ def main():
                     "--no-first-run", "--start-maximized"])
     api.cancel_all()      # 창을 닫으면 읽던 작업을 멈춘다
     server.shutdown()
+    from web_api import UPLOADS
+    shutil.rmtree(UPLOADS, ignore_errors=True)      # 올린 원본을 남기지 않는다(강제로 꺼지면 다음에 켤 때 지운다)
 
 
 if __name__ == "__main__":

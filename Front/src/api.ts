@@ -76,10 +76,12 @@ export async function callFile(name: string, body: object): Promise<Blob> {
 export async function upload(files: File[]): Promise<Uploaded[]> {
   const batch = Math.random().toString(36).slice(2) + Date.now().toString(36);
   return Promise.all(
-    files.map(async (file) => {
+    files.map(async (file, i) => {
+      // 이름이 같은 두 번째 파일부터는 폴더를 나눈다: 서로 다른 문서의 _p1, _p2가 한 문서로 섞이지 않게
+      const twin = files.slice(0, i).filter((f) => f.name === file.name).length;
       const res = await fetch("/api/upload", {
         method: "POST",
-        headers: { "X-BD": "1", "X-Batch": batch, "X-Name": encodeURIComponent(file.name) },
+        headers: { "X-BD": "1", "X-Batch": `${batch}x${twin}`, "X-Name": encodeURIComponent(file.name) },
         body: file,
       });
       const json = await res.json();

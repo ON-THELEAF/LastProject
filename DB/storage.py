@@ -133,8 +133,9 @@ def unpicked():
 
 def save_unpicked(off):
     """이번에 고른 양식들의 뺀 칸만 바꿔 저장한다. 등록 양식만 기억한다(칸 이름만, 값은 저장하지 않음)."""
-    known = _custom_raw()
-    _write({**unpicked(), **{k: list(v) for k, v in off.items() if k in known}}, _picks_path())
+    with _lock:
+        known = _custom_raw()
+        _write({**unpicked(), **{k: list(v) for k, v in off.items() if k in known}}, _picks_path())
 
 
 def delete_custom_type(name):

@@ -2,7 +2,7 @@
 
 브라우저는 파일 경로를 모르므로 파일은 /api/upload 로 내용을 보내 이 PC의 작업 폴더에 둔 뒤 그 경로를 쓴다.
 내보낸 엑셀은 내용(bytes)만 돌려주고 브라우저가 저장한다(결정 89).
-문서 만들기의 폴더 고르기만 아직 이 PC의 윈도 대화 상자(tkinter)를 띄운다.
+공개 메서드는 모두 화면에서 부를 수 있다. 화면이 보낸 경로는 _uploaded·_check_result_path로 확인한 뒤에만 연다(결정 96).
 """
 import base64
 import html
@@ -34,6 +34,11 @@ def docx_paragraphs(path: Path) -> list[str]:
     return [html.unescape(t) for t in texts if t.strip()]
 
 
+def _plain(path) -> Path:
+    """'..'을 푼 절대 경로. resolve()와 달리 디스크나 네트워크(\\\\다른PC\\…)를 건드리지 않고 글자로만 푼다."""
+    return Path(os.path.abspath(path))
+
+
 class Api:
     def __init__(self, svc):
         self.svc = svc
@@ -41,41 +46,23 @@ class Api:
         self.jobs: list = []
         self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
         self._read_lock = threading.Lock()    # 읽기 작업은 한 번에 하나(뒤에 넣은 작업은 기다림)
-        self._dialog_lock = threading.Lock()
         self.rereading: set[str] = set()      # 양식을 바꿔 다시 읽는 중인 결과 JSON
         # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
         shutil.rmtree(UPLOADS, ignore_errors=True)
 
-    # ── 파일 받기·대화 상자 ──
+    # ── 파일 받기 ──
     def save_upload(self, batch: str, name: str, data: bytes) -> str:
         batch = "".join(c for c in batch if c.isalnum())[:40] or uuid.uuid4().hex
         name = Path(name).name.strip() or "file"         # 경로 글자를 빼서 작업 폴더 밖에 못 쓰게
         folder = UPLOADS / batch
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / name
-        target.write_bytes(data)
+        try:
+            with open(target, "xb") as f:
+                f.write(data)
+        except FileExistsError:         # 이름이 같은 다른 파일: 앞 문서를 덮어쓰지 않게 폴더를 따로 쓴다
+            return self.save_upload(uuid.uuid4().hex, name, data)
         return str(target)
-
-    def _dialog(self, fn: str, **kw):
-        import tkinter as tk
-        from tkinter import filedialog
-        with self._dialog_lock:
-            root = tk.Tk()
-            root.withdraw()
-            root.attributes("-topmost", True)     # 앱 창 뒤에 숨지 않게
-            try:
-                return getattr(filedialog, fn)(parent=root, **kw) or None
-            finally:
-                root.destroy()
-
-    def pick_folder(self, initial: str = "") -> str | None:
-        return self._dialog("askdirectory", initialdir=initial or str(self.svc.default_out_dir()), title="저장 폴더 고르기")
-
-    def open_folder(self, path: str) -> None:
-        p = Path(path)
-        if not p.is_dir():
-            raise ValueError(f"폴더가 없어요 — {p}")
-        os.startfile(p)
 
     # ── 상태 ──
     def status(self) -> dict:
@@ -84,10 +71,12 @@ class Api:
     # ── 문서 읽기 ──
     def preview_groups(self, files: list[str]) -> list[list[str]]:
         """쪽 번호(_p1, _p2)로 한 문서가 되는 파일 묶음. 읽기 전에 화면이 보여 주고 확인받는다(SPEC-006)."""
+        self._uploaded(files)
         return [[str(f) for f in g["files"]] for g in self.svc.preview_groups(files)["groups"]]
 
     def read_start(self, files: list[str], separate: list[str] = ()) -> int:
         """separate: 직원이 묶음을 푼 파일들. 이 파일들은 하나씩 따로 읽는다."""
+        self._uploaded(files)
         ok, bad = self.svc._check_read(files)       # 읽을 파일이 없거나 모델이 없으면 ValueError
         job = self.svc._make_job(ok, self.svc.default_out_dir(), False)
         job.groups = [h for g in job.groups for h in ([[f] for f in g] if str(g[0]) in separate else [g])]
@@ -99,6 +88,7 @@ class Api:
         if form and form not in self.svc.custom_types():
             raise ValueError(f"'{form}' 양식이 없어요")
         self._check_result_path(doc)
+        self._uploaded(doc["files"])
         ok, bad = self.svc._check_read(doc["files"])
         if bad:
             raise ValueError("원본 파일이 없어 다시 읽을 수 없어요 — 파일을 다시 넣어 주세요")
@@ -146,6 +136,8 @@ class Api:
             job.skip.add(path)
 
     def page_images(self, doc: dict) -> list[dict]:
+        if doc.get("files"):
+            self._uploaded(doc["files"])
         return self.svc.page_images(doc, 1240)      # A4 150dpi 너비: 값 자리를 확대해도 읽히게
 
     def decide(self, field: dict, value: str, status: str, as_written: bool = False) -> dict:
@@ -172,8 +164,8 @@ class Api:
 
     def _check_result_path(self, doc: dict) -> None:
         """화면이 보낸 저장 자리가 결과 폴더의 JSON일 때만 덮어쓴다(다른 파일을 망가뜨리지 않게)."""
-        p = Path(doc["json_path"]).resolve()
-        if p.parent != self.svc.default_out_dir().resolve() or p.suffix != ".json":
+        p = _plain(doc["json_path"])
+        if p.parent != _plain(self.svc.default_out_dir()) or p.suffix != ".json":
             raise ValueError("결과 폴더 밖에는 저장할 수 없어요")
 
     def save_doc(self, doc: dict) -> None:
@@ -184,8 +176,8 @@ class Api:
     @staticmethod
     def _uploaded(files: list[str]) -> list[Path]:
         """화면이 보낸 경로 중 올린 파일만 연다(이 PC의 다른 파일을 열거나 지우지 못하게)."""
-        paths = [Path(f).resolve() for f in files]
-        if not paths or not all(p.is_relative_to(UPLOADS.resolve()) for p in paths):
+        paths = [_plain(f) for f in files]
+        if not paths or not all(p.is_relative_to(_plain(UPLOADS)) for p in paths):
             raise ValueError("올린 파일만 쓸 수 있어요")
         return paths
 
@@ -224,11 +216,6 @@ class Api:
 
     def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
         return self.svc.register_form(name, fields, anchors, remove)
-
-    def open_json_folder(self, docs: list[dict]) -> str:
-        folders = self.svc.json_folders(docs) or [str(self.svc.default_out_dir())]
-        self.open_folder(folders[0])
-        return folders[0]
 
     # ── 내보내기 ──
     def export_sheets(self, docs: list[dict], shape: str, mask: dict | None = None) -> list[dict]:
@@ -270,6 +257,7 @@ class Api:
         """브라우저가 저장을 끝냈다고 알림: 이때 시험 기간을 센다(취소·실패하면 부르지 않음)."""
         for d in docs:
             self._check_result_path(d)       # 이 서버가 읽은 결과만 센다
+            self._uploaded(d["files"])
         self.svc.count_trials(docs)
 
     # ── 문서 관리(양식) ──
@@ -287,7 +275,7 @@ class Api:
         return out
 
     def add_template(self, path: str) -> dict:
-        return self.svc.add_template(Path(path))
+        return self.svc.add_template(self._uploaded([path])[0])
 
     def remove_template(self, id: str) -> None:
         self.svc.remove_template(id)

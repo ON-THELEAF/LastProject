@@ -27,7 +27,8 @@ class Office:
         """새로 읽은 문서(시험 기간이라 모든 칸이 확인 필요). content: 원본 파일 내용."""
         self.n += 1
         if files is None:
-            p = self.root / f"올린 파일{self.n}.png"
+            p = web_api.UPLOADS / f"올린 파일{self.n}.png"
+            p.parent.mkdir(exist_ok=True)
             p.write_text(content or f"문서 {self.n}", encoding="utf-8")
             files = [str(p)]
         d = {"source": ["a.png"], "files": files, "doc_name": form, "new_type": False, "json_path": str(self.out / f"{self.n}.json"),

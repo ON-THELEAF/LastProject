@@ -140,7 +140,8 @@ class ReadJob(QObject):
                 continue
             r = {**r, **self.extra}
             name, n = stem, 1
-            while not self.target and name in self.used:   # 다른 폴더의 같은 이름 파일이 결과를 덮어쓰지 않게
+            # 이름이 같은 다른 문서(전에 켰을 때 읽은 것도)의 결과와 확인 기록을 덮어쓰지 않게(결정 96)
+            while not self.target and (name in self.used or (self.out_dir / f"{name}.json").exists()):
                 n += 1
                 name = f"{stem} ({n})"
             self.used.add(name)
