@@ -5,7 +5,7 @@ import os
 import re
 import unicodedata
 
-from Fuc.hallucination_check.hallucination_check import format_ok, occurrences, squash
+from Fuc.hallucination_check.hallucination_check import DATE_FORMS, format_ok, occurrences, squash
 from Fuc.scoring.scoring import clean, norm
 
 ZOOM_KINDS = ("name", "person", "number", "date")
@@ -24,6 +24,9 @@ R_AMOUNT = "금액 형식이 맞지 않음 — 확인하세요"
 R_CHECK = "번호 검증 숫자가 맞지 않음 — 확인하세요"
 R_NAME = "이름 뒤에 다른 글자가 붙음 — 확인하세요"
 R_ADDR = "주소 숫자가 붙어 있음 — 확인하세요"
+R_AMOUNT = "금액 하나가 아님 — 확인하세요"
+R_DATE = "날짜 하나가 아님 — 확인하세요"
+R_QUOTE = "이름의 따옴표 밖에 글자가 있음 — 확인하세요"
 R_NUMBER = "숫자 칸에 다른 글자가 있음 — 확인하세요"
 R_OCR_QWEN = "OCR 오독 의심(Qwen 불일치) — 확인하세요"
 
@@ -114,24 +117,45 @@ NAME_TAIL = re.compile(r"[가-힣][^가-힣]+$")
 ADDR_STUCK = re.compile(r"[로길]\s*\d{5,}|\d{4,}\s*[동층]")
 
 
-NUMBER_ONE = re.compile(r"(\d+|\d{1,3}(,\d{3})+)(\.\d+)?\s*[㎡점]?", re.ASCII)      # 허용하는 단위는 export.parse_value와 같다
+def has_id_format(spec):
+    """칸 이름에 정해진 번호 형식(연락처·등록번호 등)이 있는가. 있으면 값 모양은 format_problem이 본다."""
+    label = re.sub(r"\s", "", spec["label"])
+    return any(re.search(lab, label) for lab, _ in ID_FORMATS)
 
 
-def number_cut(spec, raw):
-    """숫자 칸인데 읽은 글자가 숫자 하나가 아닌지. clean은 앞 숫자만 남기므로(110-123-456789 → 110) 정리하기 전 글자로 본다(결정 82)."""
-    return spec["kind"] == "number" and bool(raw) and not NUMBER_ONE.fullmatch(raw)
+_COMMA = r"(\d+|\d{1,3}(,\d{3})+)"
+_LOW = r"(\d{1,4}|\d,\d{3})"      # 만·원 자리: 1만보다 작은 수
+_WEEKDAY = r"([(（]\s*[월화수목금토일](요일)?\s*[)）]|[월화수목금토일]요일)"
+_CLOCK = r"(오전|오후)?\s*\d{1,2}\s*(:\s*\d{2}(\s*:\s*\d{2})?|시(\s*\d{1,2}\s*분)?)"
+# clean이 값 하나만 남기는 칸에서 '원래 하나뿐인 값'의 모양. 이 모양이 아니면 뜻이 있는 글자가 떨어진 것이다
+NUMBER_ONE = re.compile(_COMMA + r"(\.\d+)?\s*[㎡점]?", re.ASCII)      # 허용하는 단위는 export.parse_value와 같다
+AMOUNT_ONE = re.compile(r"금?\s*[₩￦\\]?\s*(" + _COMMA + rf"|({_COMMA}\s*억\s*)?(\d\s*천만|{_LOW}\s*만)(\s*(\d\s*천|{_LOW}))?|{_COMMA}\s*억)\s*(원정?)?", re.ASCII)
+DATE_ONE = re.compile(rf"(\d{{4}}\s*[-./년\s]\s*\d{{1,2}}\s*[-./월\s]\s*\d{{1,2}}|{'|'.join(p.pattern for p, _ in DATE_FORMS)})\s*일?\s*\.?\s*{_WEEKDAY}?\s*({_CLOCK})?\s*\.?", re.ASCII | re.I)
+
+
+def cut_problem(spec, raw):
+    """clean이 뜻이 있는 글자를 떼어 내는 값이면 그 이유, 아니면 ''. 정리하기 전 글자로 본다(결정 82·83)."""
+    kind, raw = spec["kind"], (raw or "").strip()
+    if not raw:
+        return ""
+    if kind == "number":
+        return "" if NUMBER_ONE.fullmatch(raw) else R_NUMBER
+    if kind == "amount":      # 숫자가 없는 한글 금액은 clean이 자르지 않는다
+        return R_AMOUNT if re.search(r"\d", raw) and not AMOUNT_ONE.fullmatch(raw) else ""
+    if kind == "date":      # 날짜를 못 찾은 값은 clean이 그대로 두고 format_problem이 거른다
+        return R_DATE if format_ok("date", clean("date", raw)) and not DATE_ONE.fullmatch(raw.replace("_", " ").strip()) else ""
+    if kind == "name":      # 따옴표를 뺀 이름과 한글이 다르면 따옴표 밖이 떨어진 것
+        return R_QUOTE if norm("name", clean("name", raw)) != norm("name", clean("name", re.sub(r"[\"“”'‘’]", "", raw))) else ""
+    return ""
 
 
 def stuck_problem(spec, value):
-    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76), 숫자 칸의 다른 글자(결정 82) 또는 ''. 최종 저장 값으로 보므로 format_problem과 따로 둔다. [전체 확정]·[승인] 경고에도 쓴다(결정 77)."""
+    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76), 정리하다 떨어지는 글자(결정 82·83) 또는 ''. 최종 저장 값으로 보므로 format_problem과 따로 둔다. [전체 확정]·[승인] 경고에도 쓴다(결정 77)."""
     if spec["kind"] == "name" and NAME_TAIL.search(value.strip()):
         return R_NAME
     if is_address(spec) and ADDR_STUCK.search(value):
         return R_ADDR
-    label = re.sub(r"\s", "", spec["label"])
-    if number_cut(spec, value.strip()) and not any(re.search(lab, label) for lab, _ in ID_FORMATS):     # 정해진 번호 형식이 있으면 format_problem이 본다
-        return R_NUMBER
-    return ""
+    return "" if has_id_format(spec) else cut_problem(spec, value)
 
 
 def same_value(spec, a, b):
@@ -164,14 +188,14 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
     sec = False if second_failed or second is None or empty else same_value(spec, first, second)
     second_v = clean(kind, second, spec) if second else ""
     final = qwen_spacing(spec, value, second_v)      # 저장할 값. 아래 검사 중 stuck_problem만 이 값으로 본다
-    raws = [clean("text", r or "", spec) for r in (first, second)]
-    cut = next((r for r in raws if number_cut(spec, r)), "")
+    raws = [clean("", r).strip() for r in (first, second)]      # 종류별 정리를 하지 않은 글자
+    cut = next((r for r in raws if cut_problem(spec, r)), "")
     if cut and not empty:
-        final = cut      # 잘린 숫자 대신 읽은 글자 그대로: 직원이 잘린 줄 모르고 확정하지 않게(결정 82)
+        final = cut      # 잘린 값 대신 읽은 글자 그대로: 직원이 잘린 줄 모르고 확정하지 않게(결정 82·83)
     if empty:
         reason = R_EMPTY
     elif cut:
-        reason = R_NUMBER
+        reason = cut_problem(spec, cut)
     elif format_problem(spec, value):
         reason = format_problem(spec, value)
     elif second_failed or second is None:

@@ -10,7 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import bridgedocs as bd
-from Fuc.hallucination_check.verify import format_problem, stuck_problem
+from Fuc.hallucination_check.verify import cut_problem, format_problem, has_id_format, stuck_problem
 from Fuc.redact.redact import DEFAULT_MASK, mask_value
 
 FORMATS = ("xlsx", "csv", "txt")
@@ -20,7 +20,7 @@ def parse_value(kind: str, s: str) -> tuple[str | None, str]:
     """사용자가 직접 입력한 값 → (정리된 값, 오류 문구). 오류가 없으면 문구는 ""."""
     s = (s or "").strip()
     if not s:
-        return None, "빈 값"
+        return None, "값이 비어 있어요"
     if kind == "date":
         m = re.search(r"(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})", s, re.ASCII)
         if not m:
@@ -29,9 +29,11 @@ def parse_value(kind: str, s: str) -> tuple[str | None, str]:
             d = date(int(m[1]), int(m[2]), int(m[3]))
         except ValueError:
             return None, "없는 날짜"
+        if cut_problem({"kind": kind}, s):
+            return None, "날짜 하나만 입력(예: 2025-06-13)"
         return d.isoformat(), ""
     if kind == "amount":
-        return (re.search(r"[\d,]+", s, re.ASCII)[0], "") if re.fullmatch(r"[\d,]+\s*원?", s, re.ASCII) else (None, "금액은 숫자로 입력(쉼표 가능, 예: 100,000,000)")
+        return (re.search(r"[\d,]+", s, re.ASCII)[0], "") if re.fullmatch(r"\d[\d,]*\s*원?", s, re.ASCII) else (None, "금액은 숫자로 입력(쉼표 가능, 예: 100,000,000)")
     if kind == "flag":
         return ("있음", "") if "있" in s else ("없음", "") if "없" in s else (None, "'있음' 또는 '없음'으로 입력")
     if kind == "name":
@@ -42,10 +44,11 @@ def parse_value(kind: str, s: str) -> tuple[str | None, str]:
 
 
 def value_problem(field: dict, value: str) -> str:
-    """직원이 직접 봐야 하는 값이면 그 이유(빈 값·형식 오류·이름과 주소 검사), 아니면 ""(결정 72·77)."""
+    """직원이 직접 봐야 하는 값이면 그 이유(빈 값·형식 오류·이름과 주소 검사·입력 형식), 아니면 ""(결정 72·77·84)."""
     if (value or "").strip() in ("", "없음"):
         return "값이 비어 있어요"
-    return (format_problem(field, value) or stuck_problem(field, value)).replace(" — 확인하세요", "")
+    return ((format_problem(field, value) or stuck_problem(field, value)).replace(" — 확인하세요", "")
+            or ("" if has_id_format(field) else parse_value(field["kind"], value)[1]))
 
 
 ACTIONS = {"confirmed": "승인", "edited": "수정"}
@@ -59,7 +62,7 @@ def decide(field: dict, value: str, status: str, as_written: bool = False, actio
     if problem and not as_written:
         raise ValueError(f"{problem} — 문서와 같으면 [문서에 이렇게 적혀 있음]을 고르세요")
     entry = {"at": datetime.now().isoformat(timespec="seconds"), "action": action or ACTIONS.get(status, status),
-             "before": field["value"], "after": value, **({"as_written": True, "problem": problem} if problem else {})}
+             "before": field["value"], "after": value, **({"as_written": True, "problem": problem} if as_written else {})}
     return {"read_value": field["value"], "orig": {"value": field["value"], "status": field["status"]},
             **field, "value": value, "status": status, "history": [*field.get("history", []), entry]}
 
