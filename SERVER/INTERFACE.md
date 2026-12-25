@@ -112,6 +112,13 @@ svc = DesktopService(models)
 
 ## 3. 내보내기
 
+화면의 저장(웹 API, 결정 89):
+1. `export_file(docs, shape, force, seen)` → 엑셀 파일 내용(JSON이 아니라 bytes, `Cache-Control: no-store`). `seen`은 화면에 보이는 `export_sheets` 답이에요. 지금 만든 표와 다르거나, 다시 읽는 중인 문서가 있거나, 확인 필요가 남았는데 `force`가 아니면 `{"error"}`가 와요. 서버 디스크에는 아무것도 남지 않아요.
+2. 내용을 **다 받은 뒤에** 브라우저 저장 창을 열어요. Edge는 이미 있던 파일을 고르는 순간 그 파일을 비우기 때문이에요.
+3. 쓰기가 끝나면 `exported(docs)`를 한 번 불러요(시험 기간 세기). 취소하거나 실패하면 부르지 않아요.
+
+아래는 서비스 함수예요. CSV·TXT와 이어 붙이기는 아직 화면에 없어요.
+
 `export(docs, kinds, path_stem, append=False, sep="\t", force=False, only=None, mask=None, shape="doc")`:
 - `shape`: `"doc"`는 문서 하나가 한 줄(열: 파일, 문서 종류, 칸 이름들, 확인 필요 칸), `"field"`는 칸 하나가 한 줄(열: 파일, 문서 종류, 항목, 값, 상태, 확인 사유, 쪽). 현재 값만 넣고 처음 읽은 값은 결과 JSON에만 남아요. 엑셀은 양식마다 시트를 나누고, CSV·TXT는 한 표에 모아요(결정 88).
 - `kinds`: `"xlsx"`, `"csv"`, `"txt"` 중 하나 이상. `sep`: TXT 구분 기호(탭·쉼표 `,`·세미콜론 `;`·세로줄 `|`, 사용자가 고름).

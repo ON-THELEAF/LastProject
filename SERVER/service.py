@@ -192,6 +192,7 @@ class DesktopService:
     parse_value = staticmethod(export.parse_value)
     value_problem = staticmethod(export.value_problem)
     export_sheets = staticmethod(export.export_sheets)
+    xlsx_bytes = staticmethod(export.xlsx_bytes)
     decide = staticmethod(export.decide)
     decide_all = staticmethod(export.decide_all)
     undo = staticmethod(export.undo)

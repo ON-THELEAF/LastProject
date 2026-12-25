@@ -18,6 +18,7 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]   # 프로젝트 맨 위
 DIST = ROOT / "Front" / "dist"
 sys.path[:0] = [str(ROOT), str(ROOT / "SERVER"), str(ROOT / "Fuc")]   # DB·Fuc 폴더, 서버 파일, 엔진(import bridgedocs)
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EDGE_PATHS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -39,10 +40,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def _reply(self, body: dict, code: int = 200) -> None:
-        data = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+    def _reply(self, body: dict | bytes, code: int = 200) -> None:
+        """bytes면 엑셀 파일 내용, 아니면 JSON."""
+        is_file = isinstance(body, bytes)
+        data = body if is_file else json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", XLSX if is_file else "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")       # 개인정보가 브라우저 캐시에 남지 않게
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -66,7 +70,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except Exception as err:
             traceback.print_exc()
             return self._reply({"error": f"처리 중 오류: {err}"})
-        self._reply({"ok": result})
+        self._reply(result if isinstance(result, bytes) else {"ok": result})
 
 
 def start_server(api=None):

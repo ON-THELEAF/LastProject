@@ -3,6 +3,7 @@
 판정 함수는 원본 dict를 바꾸지 않고 새 dict를 돌려준다(화면이 되돌리기·다시 그리기를 쉽게).
 정규식은 re.ASCII: JS의 \\d처럼 0-9만 숫자로 본다(전각 숫자 거부).
 """
+import io
 import os
 import re
 import zipfile
@@ -198,7 +199,14 @@ def _col(i: int) -> str:
     return (_col(i // 26 - 1) if i >= 26 else "") + chr(65 + i % 26)
 
 
-def write_xlsx(sheets: list[dict], path: Path) -> None:
+def xlsx_bytes(sheets: list[dict]) -> bytes:
+    """엑셀 파일의 내용. 디스크에 쓰지 않는다(결정 89)."""
+    out = io.BytesIO()
+    write_xlsx(sheets, out)
+    return out.getvalue()
+
+
+def write_xlsx(sheets: list[dict], path: Path | io.BytesIO) -> None:
     """sheets: [{"name", "rows"}]. 글자는 글자 칸으로 저장해 번호의 앞자리 0이 남는다."""
     def cell(v, i, r):
         ref = f"{_col(i)}{r}"

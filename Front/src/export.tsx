@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -11,7 +11,8 @@ import { Table, pixel, proportional } from "@astryxdesign/core/Table";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, type Doc, type Sheet } from "./api";
+import { call, callFile, report, type Doc, type Sheet } from "./api";
+import { saveFile } from "./saveFile";
 import type { ReaderStore } from "./store";
 import type { Go } from "./ui";
 
@@ -19,7 +20,14 @@ import type { Go } from "./ui";
 export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string; title?: string } | null>(null);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const { docs, left } = store;
   const [shape, setShape] = useState("doc"); // 문서당 한 줄(doc) · 칸당 한 줄(field), 결정 88
   const [tab, setTab] = useState("");
@@ -36,7 +44,8 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     };
   }, [docs, shape]);
   const sheets = table?.docs === docs && table.shape === shape ? table.sheets : null; // 지금 문서와 모양으로 만든 표가 아니면 보여 주지도 저장하지도 않는다
-  const rereading = docs.some((d) => store.rereading.includes(d.json_path)); // 곧 바뀔 옛 값을 저장하지 않게(결정 80)
+  const isRereading = (paths: string[]) => docs.some((d) => paths.includes(d.json_path));
+  const rereading = isRereading(store.rereading); // 곧 바뀔 옛 값을 저장하지 않게(결정 80)
   if (!docs.length) return <EmptyState title="내보낼 문서가 없어요" actions={<Button label="문서 읽기로 가기" variant="primary" onClick={() => go("reader")} />} />;
 
   const sheet = sheets?.find((s) => s.name === tab) ?? sheets?.[0];
@@ -46,9 +55,16 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     setBusy(true);
     setResult(null);
     try {
-      const paths = await call<string[] | null>("export", { docs, kinds: ["xlsx"], append: false, split: false, review_file: false, force: left > 0, shape });
-      if (paths) setResult({ ok: true, text: paths.join("\n") });
+      const file = await callFile("export_file", { docs, shape, force: left > 0, seen: sheets });
+      const saved = await saveFile(file, "추출 결과.xlsx", () => {
+        const now = store.current.current;
+        if (now.docs !== docs || isRereading(now.rereading)) throw new Error("저장하는 동안 문서가 바뀌어 저장하지 않았어요. 표를 다시 확인하세요");
+      });
+      if (!saved) return;
+      setResult(saved.downloaded ? { ok: true, title: "다운로드를 시작했어요", text: `${saved.name} — 다운로드 폴더를 확인하세요` } : { ok: true, text: saved.name });
+      await call("exported", { docs }).catch(report); // 시험 기간은 저장이 끝난 뒤에 센다
     } catch (err) {
+      if (!here.current) report(err); // 저장하는 동안 다른 화면으로 옮겼다
       setResult({ ok: false, text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusy(false);
@@ -71,7 +87,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
             </HStack>
           </HStack>
           {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
-          {result && <Banner status={result.ok ? "success" : "error"} title={result.ok ? "저장했어요" : "저장하지 못했어요"} description={result.text} />}
+          {result && <Banner status={result.ok ? "success" : "error"} title={result.title ?? (result.ok ? "저장했어요" : "저장하지 못했어요")} description={result.text} />}
           <Text color="secondary">
             아래 표가 그대로 저장돼요. 주민등록번호·외국인등록번호 뒷자리는 가려서 저장해요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
           </Text>

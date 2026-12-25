@@ -192,6 +192,8 @@ export function useReaderStore() {
 
   // 문서나 고른 칸이 바뀔 때만 새 목록이 된다(진행 소식으로는 그대로): 내보내기 표가 이것으로 다시 부를지 정한다
   const ready = useMemo(() => docs.filter((d) => picked.includes(d.json_path)), [docs, picked]);
+  const current = useRef({ docs: ready, rereading });
+  current.current = { docs: ready, rereading }; // 저장하는 동안 문서가 바뀌었는지 본다(다른 화면으로 옮겨도)
   // 아직 끝나지 않은 문서를 읽는 순서대로: 맨 앞이 지금 읽는 문서(양식을 바꿔 다시 읽는 문서도 넣는다)
   const order = queue.filter((p) => waiting.some((w) => w.reading && w.group === p) || docs.some((d) => d.files[0] === p && rereading.includes(d.json_path)));
   return {
@@ -201,6 +203,7 @@ export function useReaderStore() {
     reading: jobs > 0,
     progress,
     images,
+    current,
     docs: ready, // 칸을 고른 문서: 확인·내보내기가 쓴다
     toPick: docs.filter((d) => !picked.includes(d.json_path)),
     left: ready.reduce((n, d) => n + reviewCount(d), 0),

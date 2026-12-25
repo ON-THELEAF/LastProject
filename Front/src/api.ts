@@ -57,6 +57,20 @@ export async function call<T>(name: string, body: object = {}): Promise<T> {
   return json.ok as T;
 }
 
+// 파일 내용을 돌려주는 기능. 오류는 JSON으로 온다
+export async function callFile(name: string, body: object): Promise<Blob> {
+  const res = await fetch(`/api/${name}`, {
+    method: "POST",
+    headers: { "X-BD": "1", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => {
+    throw new Error("서버와 연결되지 않아 파일을 받지 못했어요");
+  });
+  if (res.headers.get("Content-Type")?.startsWith("application/json")) throw new Error((await res.json()).error);
+  if (!res.ok) throw new Error(`서버 오류(${res.status})`);
+  return res.blob();
+}
+
 // 브라우저는 파일 경로를 모르므로 내용을 이 PC의 작업 폴더로 보내고 그 경로를 받는다.
 export async function upload(files: File[]): Promise<Uploaded[]> {
   const batch = Math.random().toString(36).slice(2) + Date.now().toString(36);
