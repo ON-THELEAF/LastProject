@@ -32,6 +32,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     };
   }, [docs]);
   const lines = table?.docs === docs ? table.lines : null; // 지금 문서로 만든 표가 아니면 보여 주지도 저장하지도 않는다
+  const rereading = docs.some((d) => store.rereading.includes(d.json_path)); // 곧 바뀔 옛 값을 저장하지 않게(결정 80)
   if (!docs.length) return <EmptyState title="내보낼 문서가 없어요" actions={<Button label="문서 읽기로 가기" variant="primary" onClick={() => go("reader")} />} />;
 
   const [head = [], ...rows] = lines ?? [];
@@ -61,9 +62,10 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
             </VStack>
             <HStack gap={2}>
               <Button label="확인 화면으로" onClick={() => go("verify")} />
-              <Button label="엑셀로 저장" variant="primary" isLoading={busy} isDisabled={!lines} onClick={() => (left ? setAsking(true) : save())} />
+              <Button label="엑셀로 저장" variant="primary" isLoading={busy} isDisabled={!lines || rereading} onClick={() => (left ? setAsking(true) : save())} />
             </HStack>
           </HStack>
+          {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
           {result && <Banner status={result.ok ? "success" : "error"} title={result.ok ? "저장했어요" : "저장하지 못했어요"} description={result.text} />}
           <Text color="secondary">
             아래 표가 그대로 저장돼요. 주민등록번호·외국인등록번호 뒷자리는 가려서 저장해요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
@@ -77,7 +79,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
         </VStack>
       </LayoutContent>
       <AlertDialog
-        isOpen={asking && !!lines}
+        isOpen={asking && !!lines && !rereading}
         onOpenChange={setAsking}
         title={`확인 필요 ${left}칸이 남아 있어요`}
         description="확인하지 않은 값도 그대로 엑셀에 들어가요. 그래도 내보낼까요?"
