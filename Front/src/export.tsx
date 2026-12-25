@@ -12,12 +12,14 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, callFile, report, unreadText, type Doc, type Sheet } from "./api";
+import { DEFAULT_MASK, MaskedCopy, MaskOptions, type Mask } from "./mask";
 import { saveFile } from "./saveFile";
 import type { ReaderStore } from "./store";
-import type { Go } from "./ui";
+import { useNarrow, type Go } from "./ui";
 
-// 엑셀 새 파일로 저장(CSV·TXT·이어 붙이기·가리기 옵션은 다음 단계)
+// 엑셀 새 파일로 저장(CSV·TXT·이어 붙이기는 다음 단계)
 export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
+  useNarrow();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string; title?: string } | null>(null);
@@ -30,20 +32,22 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
   }, []);
   const { docs, left } = store;
   const [shape, setShape] = useState("doc"); // 문서당 한 줄(doc) · 칸당 한 줄(field), 결정 88
+  const [mask, setMask] = useState(DEFAULT_MASK);
+  const [copying, setCopying] = useState(false);
   const [tab, setTab] = useState("");
-  const [table, setTable] = useState<{ docs: Doc[]; shape: string; sheets: Sheet[] } | null>(null); // 파일에 저장될 시트 그대로(가린 값 포함, 결정 73)
+  const [table, setTable] = useState<{ docs: Doc[]; shape: string; mask: Mask; sheets: Sheet[] } | null>(null); // 파일에 저장될 시트 그대로(가린 값 포함, 결정 73)
   useEffect(() => {
     let stop = false; // 문서가 또 바뀌면 늦게 온 앞의 답은 버린다
     setResult((r) => (r?.ok ? r : null));
-    call<Sheet[]>("export_sheets", { docs, shape }).then(
-      (sheets) => !stop && setTable({ docs, shape, sheets }),
+    call<Sheet[]>("export_sheets", { docs, shape, mask }).then(
+      (sheets) => !stop && setTable({ docs, shape, mask, sheets }),
       (err) => !stop && setResult({ ok: false, title: "표를 불러오지 못했어요", text: String(err.message ?? err) }),
     );
     return () => {
       stop = true;
     };
-  }, [docs, shape]);
-  const sheets = table?.docs === docs && table.shape === shape ? table.sheets : null; // 지금 문서와 모양으로 만든 표가 아니면 보여 주지도 저장하지도 않는다
+  }, [docs, shape, mask]);
+  const sheets = table?.docs === docs && table.shape === shape && table.mask === mask ? table.sheets : null; // 지금 문서·모양·가리기로 만든 표가 아니면 보여 주지도 저장하지도 않는다
   const isRereading = (paths: string[]) => docs.some((d) => paths.includes(d.json_path));
   const rereading = isRereading(store.rereading); // 곧 바뀔 옛 값을 저장하지 않게(결정 80)
   if (!docs.length) return <EmptyState title="내보낼 문서가 없어요" actions={<Button label="문서 읽기로 가기" variant="primary" onClick={() => go("reader")} />} />;
@@ -55,7 +59,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     setBusy(true);
     setResult(null);
     try {
-      const file = await callFile("export_file", { docs, shape, force: left > 0, seen: sheets });
+      const file = await callFile("export_file", { docs, shape, mask, force: left > 0, seen: sheets });
       const saved = await saveFile(file, "추출 결과.xlsx", () => {
         const now = store.current.current;
         if (now.docs !== docs || isRereading(now.rereading)) throw new Error("저장하는 동안 문서가 바뀌어 저장하지 않았어요. 표를 다시 확인하세요");
@@ -83,7 +87,8 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
             </VStack>
             <HStack gap={2}>
               <Button label="확인 화면으로" onClick={() => go("verify")} />
-              <Button label="엑셀로 저장" variant="primary" isLoading={busy} isDisabled={!sheets || rereading} onClick={() => (left ? setAsking(true) : save())} />
+              <Button label="가린 사본 만들기" isDisabled={busy} onClick={() => setCopying(true)} />
+              <Button label="엑셀로 저장" variant="primary" isLoading={busy} isDisabled={!sheets || rereading} onClick={() => (left || !mask.rrn ? setAsking(true) : save())} />
             </HStack>
           </HStack>
           {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
@@ -96,8 +101,17 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
             />
           )}
           <Text color="secondary">
-            아래 표가 그대로 저장돼요. 주민등록번호·외국인등록번호는 뒷자리를 가리고, 번호 모양이 맞지 않으면 전체를 가려요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
+            아래 표가 그대로 저장돼요. {mask.rrn && "주민등록번호·외국인등록번호는 뒷자리를 가리고, 번호 모양이 맞지 않으면 전체를 가려요. "}저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
           </Text>
+          <MaskOptions
+            mask={mask}
+            isDisabled={busy}
+            onChange={(m) => {
+              setResult(null);
+              setMask(m);
+            }}
+          />
+          {!mask.rrn && <Banner status="error" title="주민·외국인등록번호를 가리지 않아요. 번호가 그대로 저장돼요." />}
           <HStack>
             <SegmentedControl
               label="표 모양"
@@ -131,13 +145,14 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
       <AlertDialog
         isOpen={asking && !!sheets && !rereading}
         onOpenChange={setAsking}
-        title={`확인 필요 ${left}칸이 남아 있어요`}
-        description="확인하지 않은 값도 그대로 엑셀에 들어가요. 그래도 내보낼까요?"
+        title={mask.rrn ? `확인 필요 ${left}칸이 남아 있어요` : "주민·외국인등록번호를 가리지 않고 저장할까요?"}
+        description={`${mask.rrn ? "" : "번호가 그대로 저장돼요. "}${left ? `${mask.rrn ? "" : `확인 필요 ${left}칸도 남아 있어요. `}확인하지 않은 값도 그대로 엑셀에 들어가요. ` : ""}그래도 내보낼까요?`}
         actionLabel="그대로 내보내기"
-        actionVariant="primary"
-        cancelLabel="돌아가서 확인"
+        actionVariant={mask.rrn ? "primary" : "destructive"}
+        cancelLabel={mask.rrn ? "돌아가서 확인" : "돌아가기"}
         onAction={save}
       />
+      {copying && <MaskedCopy docs={docs} onClose={() => setCopying(false)} />}
     </Layout>
   );
 }
