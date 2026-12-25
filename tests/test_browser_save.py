@@ -155,3 +155,27 @@ def test_exported_never_writes_outside_result_folder(site, docs, tmp_path):
 
 def test_old_windows_save_dialog_is_gone(site):
     assert not hasattr(web_api.Api, "export")
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_crashed_reread_does_not_block_saving_forever(site, docs, monkeypatch):
+    """읽기 스레드가 예외로 끝나도 저장이 풀리고, 화면이 '다시 읽는 중'을 푸는 finished 소식도 온다."""
+    from worker import ReadJob
+
+    class Engine:
+        def get(self):
+            return None, None, None
+
+    def process(*a, **k):
+        raise SystemExit("읽기 스레드가 끝남")        # except Exception에 잡히지 않는 예외
+    svc = site.api.svc
+    monkeypatch.setattr(svc, "_check_read", lambda f: (f, []), raising=False)
+    monkeypatch.setattr(svc, "_make_job", lambda f, out, deskew, form: ReadJob(f, out, deskew, Engine(), process=process, form=form), raising=False)
+    b = body(site, docs)
+    site.api.reread(docs[0], "")
+    for _ in range(100):
+        if not site.api.rereading:
+            break
+        threading.Event().wait(0.02)
+    assert [e["type"] for e in site.api.events][-1] == "finished"
+    assert site("export_file", b)[1].startswith(b"PK")

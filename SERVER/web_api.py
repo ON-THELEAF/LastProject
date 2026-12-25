@@ -120,9 +120,11 @@ class Api:
         self.jobs.append(job)
 
         def run():
-            with self._read_lock:
-                job.run()
-            self.rereading.discard(job.target)
+            try:
+                with self._read_lock:
+                    job.run()
+            finally:
+                self.rereading.discard(job.target)     # 예외로 끝나도 저장이 막힌 채로 남지 않게
         threading.Thread(target=run, daemon=True).start()
         return len(job.groups) + len(job.rejected)
 
