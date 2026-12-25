@@ -198,17 +198,30 @@ def label_items(got):
     return {k: v for k, v in got.items() if re.search(r"[가-힣A-Za-z]", k)}
 
 
+NEW_FIELDS_MAX = 15      # 양식 모름 문서에서 찾는 칸 수. 다 차면 뒤쪽은 읽지 않는다
+
+
+def unread_pages(fm, out, n):
+    """n쪽 문서에서 읽지 않은 뒤쪽 번호들(화면 알림용, 결정 91). 등록 양식은 칸이나 인쇄 글자가 있는 마지막 쪽까지(AI 칸은 1쪽),
+    양식 모름(fm=None)은 칸을 다 채운 쪽까지 읽는다."""
+    if fm:
+        last = max([1] + [sp["box"]["page"] for sp in fm["fields"].values() if sp.get("box")] + [a.get("page", 1) for a in fm["anchors"]])
+    else:
+        last = max(o["page"] for o in out) if len(out) >= NEW_FIELDS_MAX else n
+    return list(range(last + 1, n + 1))
+
+
 def custom_fields(model, proc, name, pages, lines_list, check):
     """처음 보는 문서 종류(모든 쪽): AI가 쪽마다 칸을 골라 읽는다(합쳐 15개까지).
     -> (양식(칸 종류는 이름으로 짐작), {칸: 첫 값}, {칸: 쪽 번호(0부터)})"""
     first, page_of = {}, {}
     for i in range(len(lines_list)):
         check()
-        if len(first) >= 15:
+        if len(first) >= NEW_FIELDS_MAX:
             break
         got = parse_json_obj(ask(model, proc, pages[i], with_ocr(NEW_TYPE_Q, lines_list[i]), max_new=600)[0])
         for k, v in label_items(got).items():
-            if k not in first and len(first) < 15:
+            if k not in first and len(first) < NEW_FIELDS_MAX:
                 first[k], page_of[k] = v, i
     return custom_form(name, list(first)), first, page_of
 
@@ -257,6 +270,7 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None
         out = [flag_review(o, R_ENGLISH) for o in out]
     n_rev = sum(o["status"] == "review" for o in out)
     return {**base, "doc_name": name or new_name, "new_type": not name, "fields": out,
+            "unread_pages": unread_pages(forms[name] if name else None, out, len(pages)),
             "summary": {"auto": len(out) - n_rev, "review": n_rev}}
 
 

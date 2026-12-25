@@ -15,7 +15,7 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, reasonText, report, reviewCount, STATUS_LABEL, type Doc, type Field, type PageImage } from "./api";
+import { call, reasonText, report, reviewCount, STATUS_LABEL, unreadText, type Doc, type Field, type PageImage } from "./api";
 import type { ReaderStore } from "./store";
 import type { Go } from "./ui";
 
@@ -297,6 +297,17 @@ export function Verify({ go, store }: { go: Go; store: ReaderStore }) {
               <Button label="내보내기" variant="primary" onClick={() => go("export")} />
             </HStack>
             {!left && <Banner status="success" title="확인할 칸이 모두 끝났어요" description="내보내기를 눌러 엑셀로 저장하세요." />}
+            {!rereading && unreadText(doc) && (
+              <Banner
+                status="warning"
+                title={`이 문서에 읽지 않은 쪽이 있어요: ${unreadText(doc)}`}
+                description={
+                  doc.new_type
+                    ? `문서는 ${doc.pages}쪽인데 AI가 칸 15개를 찾은 뒤 멈췄어요. ${unreadText(doc)}에 적힌 값은 표에 없어요.`
+                    : `문서는 ${doc.pages}쪽인데 이 양식은 ${doc.unread_pages![0] - 1}쪽까지만 읽어요. ${unreadText(doc)}에 적힌 값은 표에 없어요.`
+                }
+              />
+            )}
           </VStack>
         </LayoutHeader>
       }

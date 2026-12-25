@@ -40,7 +40,7 @@ svc = DesktopService(models)
 ### 읽기 결과 (doc_done으로 오는 dict)
 
 ```json
-{"source": ["clean_s01_ledger_p1.png"], "files": ["…절대 경로…"], "route": ["ocr"], "pages": 1,
+{"source": ["clean_s01_ledger_p1.png"], "files": ["…절대 경로…"], "route": ["ocr"], "pages": 1, "unread_pages": [],
  "doc_type": "ledger", "doc_name": "건축물대장", "new_type": false, "json_path": "…/clean_s01_ledger.json",
  "summary": {"auto": 5, "review": 1},
  "fields": [
@@ -50,6 +50,8 @@ svc = DesktopService(models)
    "status": "review", "reason": "두 번 읽은 값이 다름(이영희 / 이영회)", "candidates": ["이영희", "이영회"], "compare": "이영회",
    "page": 1, "line_box": null}]}
 ```
+
+`unread_pages`: 읽지 않은 뒤쪽 번호들(1부터, 결정 91). 화면 알림용이고 값·상태와는 상관없다. 예전 결과에는 없다.
 
 - `status`: `auto`(자동 확정) · `review`(확인 필요) · `confirmed`(사용자 확인) · `edited`(사용자 수정). 한국어 이름은 `labels()["status"]`에 있어요.
 - `compare`: **확인 필요 칸에서 사용자에게 보여 줄 비교 값 하나**예요. 칸마다 두 번 읽은 값이 다르면 다른 쪽 값이 들어가요. 비교할 값이 없으면 `""`예요.

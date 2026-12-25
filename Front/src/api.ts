@@ -25,6 +25,7 @@ export type Doc = {
   new_type: boolean;
   json_path: string;
   pages: number;
+  unread_pages?: number[]; // 읽지 않은 뒤쪽 번호(결정 91). 예전 결과에는 없다
   form_match?: { status: "matched" | "unknown" | "chosen" };
   fields: Field[];
 };
@@ -115,5 +116,11 @@ export const DOCX_REJECT = "이 파일은 읽을 수 없어요. Word에서 PDF�
 export const DATA_EXT = /\.(csv|txt|xlsx|json)$/i;
 export const stem = (path: string) => path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
 export const reviewCount = (doc: Doc) => doc.fields.filter((f) => f.status === "review").length;
+
+// 읽지 않은 쪽은 늘 문서의 맨 뒤쪽에 이어져 있다: [2, 3] → "2~3쪽"
+export const unreadText = (doc: Doc) => {
+  const p = doc.unread_pages ?? [];
+  return p.length ? `${p.length > 1 ? `${p[0]}~` : ""}${p[p.length - 1]}쪽` : "";
+};
 
 export const reasonText = (f: Field) => f.reason.replace(" — 확인하세요", "");

@@ -11,7 +11,7 @@ import { Table, pixel, proportional } from "@astryxdesign/core/Table";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, callFile, report, type Doc, type Sheet } from "./api";
+import { call, callFile, report, unreadText, type Doc, type Sheet } from "./api";
 import { saveFile } from "./saveFile";
 import type { ReaderStore } from "./store";
 import type { Go } from "./ui";
@@ -37,7 +37,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     setResult((r) => (r?.ok ? r : null));
     call<Sheet[]>("export_sheets", { docs, shape }).then(
       (sheets) => !stop && setTable({ docs, shape, sheets }),
-      (err) => !stop && setResult({ ok: false, text: String(err.message ?? err) }),
+      (err) => !stop && setResult({ ok: false, title: "표를 불러오지 못했어요", text: String(err.message ?? err) }),
     );
     return () => {
       stop = true;
@@ -88,6 +88,13 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
           </HStack>
           {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
           {result && <Banner status={result.ok ? "success" : "error"} title={result.title ?? (result.ok ? "저장했어요" : "저장하지 못했어요")} description={result.text} />}
+          {docs.some(unreadText) && (
+            <Banner
+              status="warning"
+              title="읽지 않은 쪽이 있는 문서가 있어요. 그 쪽에 적힌 값은 엑셀에 들어가지 않아요."
+              description={docs.filter(unreadText).map((d) => `${d.source.join(", ")}: ${unreadText(d)}`).join(" / ")}
+            />
+          )}
           <Text color="secondary">
             아래 표가 그대로 저장돼요. 주민등록번호·외국인등록번호는 뒷자리를 가리고, 번호 모양이 맞지 않으면 전체를 가려요. 저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
           </Text>
