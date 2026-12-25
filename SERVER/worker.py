@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 import bridgedocs as bd
+from Fuc.read_pipeline.read_pipeline import out_of_memory
 
 QWEN = "Qwen/Qwen3-VL-4B-Instruct"
 
@@ -32,8 +33,8 @@ class Engine:
 
 def _reason(err: Exception) -> str:
     text = str(err)
-    if "out of memory" in text.lower() or type(err).__name__ == "OutOfMemoryError":
-        return "GPU 메모리 부족 — 다른 프로그램(게임·영상 편집 등)을 닫고 다시 시도하세요"
+    if out_of_memory(err):
+        return "메모리 부족 — 다른 프로그램(게임·영상 편집 등)을 닫고 다시 시도하세요"
     return f"처리 중 오류: {text}" if text else f"처리 중 오류: {type(err).__name__}"
 
 
@@ -111,9 +112,11 @@ class ReadJob(QObject):
             except ValueError as err:
                 self._fail(stem, str(err))
                 continue
-            except Exception as err:  # GPU 메모리 부족·손상 파일 등: 이 문서만 실패, 다음 문서는 계속
-                _free_gpu()
+            except Exception as err:  # 메모리 부족·손상 파일 등: 이 문서만 실패, 다음 문서는 계속
                 self._fail(stem, _reason(err))
+                r = None
+            if r is None:       # except 밖에서: 오류가 잡고 있던 GPU 메모리까지 비운다
+                _free_gpu()
                 continue
             if self._cancel.is_set():     # 읽는 도중 취소: 이 문서 결과는 버린다
                 return

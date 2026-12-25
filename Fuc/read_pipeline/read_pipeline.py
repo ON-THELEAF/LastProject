@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 import pymupdf  # noqa: E402
-from PIL import Image  # noqa: E402
+from PIL import Image, ImageOps  # noqa: E402
 
 
 # ============================================================================
@@ -19,14 +19,32 @@ from PIL import Image  # noqa: E402
 from DB.forms import custom_form, joint_item, question  # noqa: E402
 
 
+MAX_SIDE = 1754      # 이미지 파일의 긴 변이 이보다 크면 줄인다(A4 150dpi와 같은 크기, PDF와 같은 해상도로 읽는다. 결정 70)
+
+
+def open_image(path):
+    """이미지 파일 → 바로 세운(휴대폰 사진) RGB. 큰 이미지는 GPU 메모리가 넘치므로 긴 변을 MAX_SIDE로 줄인다.
+    읽기·확인 화면·가린 사본이 모두 이 함수를 써야 상자 자리가 맞는다."""
+    with Image.open(path) as im:
+        img = ImageOps.exif_transpose(im).convert("RGB")
+    img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+    return img
+
+
+def out_of_memory(err):
+    """GPU(torch·paddle)나 PC의 메모리 부족 오류인지. 이런 오류는 칸이 아니라 문서를 실패로 한다."""
+    text = str(err).lower()
+    return isinstance(err, MemoryError) or any(t in text for t in ("out of memory", "bad alloc", "bad_alloc", "not enough memory"))
+
+
 def load_pages(paths):
-    """PDF·이미지 경로들 → 쪽 이미지 목록(150dpi)."""
+    """PDF·이미지 경로들 → 쪽 이미지 목록(PDF는 150dpi)."""
     pages = []
     for p in map(Path, paths):
         if p.suffix.lower() == ".pdf":
             pages += [render(pg)[0] for pg in pymupdf.open(p)]
         else:
-            pages.append(Image.open(p).convert("RGB"))
+            pages.append(open_image(p))
     return pages
 
 
@@ -53,7 +71,7 @@ def read_pages(paths, ocr, deskew=False):
                 else:
                     pages.append(preprocess(img)[0] if deskew else img); lines_list.append(None); routes.append("ocr")
         else:
-            img = Image.open(p).convert("RGB")
+            img = open_image(p)
             pages.append(preprocess(img)[0] if deskew else img); lines_list.append(None); routes.append("ocr")
     for i, pg in enumerate(pages):
         if lines_list[i] is None:
@@ -276,7 +294,9 @@ def value_box(L, value):
 def _b_decide(sp, first, ans2, page, model, proc, pages, lines_list, note=""):
     try:
         second, failed = b_second(model, proc, pages[page], lines_list[page], sp, first, ans2), False
-    except Exception:   # 두 번째 판독 실패: 그 칸만 사용자 확인
+    except Exception as err:   # 두 번째 판독 실패: 그 칸만 사용자 확인
+        if out_of_memory(err):
+            raise
         second, failed = None, True
     r = decide(sp, first, second, lines_list[page], path="B", second_failed=failed)
     return {**r, "reason": note + r["reason"]}
@@ -343,7 +363,9 @@ def read_a_field(sp, model, proc, ocr, img, lines, check):
                 warn = R_CONF
     except Cancelled:
         raise
-    except Exception:
+    except Exception as err:
+        if out_of_memory(err):
+            raise
         failed = True
     r = decide(sp, first, second, lines, path="A", second_failed=failed)
     if not failed and a.get("cands") is not None:

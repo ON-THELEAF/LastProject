@@ -45,7 +45,7 @@ set P=%USERPROFILE%\.venvs\bridgedocs\Scripts\python
 - torch와 paddle이 이름이 같은 CUDA DLL을 따로 갖고 있어서, **torch를 먼저 불러와야** 둘 다 동작한다. `bridgedocs.py`가 Windows에서 자동으로 그렇게 한다.
 - 한글 출력이 깨지면 `set PYTHONIOENCODING=utf-8`.
 - Qwen은 bfloat16으로 돌린다(4070은 bf16 지원).
-- 입력이 약 4,400토큰을 넘으면 GPU 메모리(화면이 약 2GB 사용)가 넘쳐 매우 느려진다.
+- 이미지 파일은 긴 변 1754px로 줄여 읽는다(`read_pipeline.MAX_SIDE`). GPU 메모리가 넘치면 느려지는 대신 바로 오류가 나고, 그 문서만 실패로 표시한 뒤 다음 문서로 넘어간다.
 
 ## 지금까지 알게 된 것 (2026-10-23, 지운 결과의 요약)
 - Qwen3-VL-4B + OCR 줄 같이 주기(`b --ocr`)가 가장 정확했다. 다만 OCR 오독을 그대로 따라 쓰는 경우가 있다.

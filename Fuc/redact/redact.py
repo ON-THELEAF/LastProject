@@ -87,7 +87,7 @@ def mask_value(field, opts):
 def _page_images(paths):
     """원본 → 쪽 그림(PDF는 pypdfium2로 150dpi). 원본 파일은 읽기만 한다."""
     import pypdfium2 as pdfium
-    from PIL import Image
+    from Fuc.read_pipeline.read_pipeline import open_image
     out = []
     for p in map(Path, paths):
         if p.suffix.lower() == ".pdf":
@@ -97,8 +97,7 @@ def _page_images(paths):
             finally:
                 pdf.close()
         else:
-            with Image.open(p) as im:
-                out.append(im.convert("RGB"))
+            out.append(open_image(p))
     return out
 
 
