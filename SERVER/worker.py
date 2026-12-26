@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 import bridgedocs as bd
+from Fuc.read_pipeline.read_pipeline import out_of_memory
 
 QWEN = "Qwen/Qwen3-VL-4B-Instruct"
 
@@ -32,8 +33,8 @@ class Engine:
 
 def _reason(err: Exception) -> str:
     text = str(err)
-    if "out of memory" in text.lower() or type(err).__name__ == "OutOfMemoryError":
-        return "GPU 메모리 부족 — 다른 프로그램(게임·영상 편집 등)을 닫고 다시 시도하세요"
+    if out_of_memory(err):
+        return "메모리 부족 — 다른 프로그램(게임·영상 편집 등)을 닫고 다시 시도하세요"
     return f"처리 중 오류: {text}" if text else f"처리 중 오류: {type(err).__name__}"
 
 
@@ -51,20 +52,26 @@ class ReadJob(QObject):
     doc_done = Signal(dict)
     doc_failed = Signal(str, str)
     finished = Signal(int, int)
+    skipped = Signal(list)     # 직원이 이 문서만 취소함(파일 경로들). 작업은 다음 문서로 계속
     queued = Signal(int)       # 대기 순번이 바뀔 때(0이면 이제 시작)
 
-    def __init__(self, files: list[Path], out_dir: Path, deskew: bool, engine, process=None, rejected=(), want=None, group=True):
+    def __init__(self, files: list[Path], out_dir: Path, deskew: bool, engine, process=None, rejected=(), group=True, form=None):
         super().__init__()
         # group=False: 사용자가 쪽 묶음을 거절함 → 이미지마다 따로 읽는다
         self.groups = bd.group_documents(files) if group else [[Path(f)] for f in files]
-        self.want = list(want or [])       # 사용자가 고른 칸 이름(비면 AI가 정함)
         self.rejected = list(rejected)     # [(파일 이름, 사유)]: 읽지 않고 실패로 알린다
         self.queue_position = 0            # 0이면 바로 시작, n이면 앞에 작업 n개가 끝나야 시작
         self.out_dir = Path(out_dir)
         self.deskew = deskew
         self.engine = engine
         self.process = process or bd.process_document
+        self.form = form        # 직원이 고른 양식(None이면 판별)
+        self.extra: dict = {}   # 결과에 덧붙일 것(다시 읽기의 변경 기록)
+        self.target = None      # 다시 읽기: 이 결과 JSON에 덮어쓴다
+        self.current: list = []  # 지금 읽는 문서의 파일들
+        self.skip: set[str] = set()     # 읽지 않고 넘어갈 문서(첫 파일 경로)
         self._cancel = threading.Event()
+        self.used = set()       # 이미 쓴 결과 이름. 서버는 작업끼리 같은 묶음을 쓴다(나중 작업이 확인 중인 결과를 덮어쓰지 않게)
 
     def cancel(self) -> None:
         """지금 읽는 문서도 바로 멈춘다(그 문서 결과는 버림). 이미 끝난 문서의 JSON은 남는다."""
@@ -97,34 +104,48 @@ class ReadJob(QObject):
             model, proc, ocr = self.engine.get()
         except Exception as err:  # 모델이 없거나 깨짐: 모든 문서를 실패로 알린다
             for paths in self.groups:
+                self.current = paths
                 self._fail(self._stem(paths), f"모델을 불러오지 못함 — {err}")
             return
-        used = set()
         for i, paths in enumerate(self.groups, 1):
             if self._cancel.is_set():
                 return
-            stem = self._stem(paths)
+            stem, first = self._stem(paths), str(paths[0])
+            self.current = paths
+            if first in self.skip:
+                self.skipped.emit([str(p) for p in paths])
+                continue
             self.progress.emit(f"{i}/{len(self.groups)} 읽는 중: {stem}")
             try:
-                extra = {"want": self.want} if self.want else {}
-                r = self.process(paths, model, proc, ocr, deskew=self.deskew, stop=self._cancel.is_set, **extra)
+                r = self.process(paths, model, proc, ocr, deskew=self.deskew, stop=lambda: self._cancel.is_set() or first in self.skip,
+                                 **({} if self.form is None else {"form": self.form}))
             except bd.Cancelled:
-                return
+                if self._cancel.is_set():
+                    return
+                self.skipped.emit([str(p) for p in paths])
+                continue
             except ValueError as err:
                 self._fail(stem, str(err))
                 continue
-            except Exception as err:  # GPU 메모리 부족·손상 파일 등: 이 문서만 실패, 다음 문서는 계속
-                _free_gpu()
+            except Exception as err:  # 메모리 부족·손상 파일 등: 이 문서만 실패, 다음 문서는 계속
                 self._fail(stem, _reason(err))
+                r = None
+            if r is None:       # except 밖에서: 오류가 잡고 있던 GPU 메모리까지 비운다
+                _free_gpu()
                 continue
             if self._cancel.is_set():     # 읽는 도중 취소: 이 문서 결과는 버린다
                 return
+            if first in self.skip:
+                self.skipped.emit([str(p) for p in paths])
+                continue
+            r = {**r, **self.extra}
             name, n = stem, 1
-            while name in used:   # 다른 폴더의 같은 이름 파일이 결과를 덮어쓰지 않게
+            # 이름이 같은 다른 문서(전에 켰을 때 읽은 것도)의 결과와 확인 기록을 덮어쓰지 않게(결정 96)
+            while not self.target and (name in self.used or (self.out_dir / f"{name}.json").exists()):
                 n += 1
                 name = f"{stem} ({n})"
-            used.add(name)
-            target = self.out_dir / f"{name}.json"
+            self.used.add(name)
+            target = Path(self.target or self.out_dir / f"{name}.json")
             try:
                 self.out_dir.mkdir(parents=True, exist_ok=True)
                 target.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")

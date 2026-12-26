@@ -1,98 +1,92 @@
 """문서 읽기 진입점: 문서 입력·종류 판별·분석·자동 확정/확인 필요  (bridgedocs.py에서 나눔)"""
-import argparse
 import json
 import re
-import sys
 import tempfile
-import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
 import pymupdf  # noqa: E402
-from PIL import Image  # noqa: E402
+from PIL import Image, ImageOps  # noqa: E402
 
 
 # ============================================================================
-# 엔진 진입점: 정답 없이 파일 → 값 + 자동 확정/확인 필요 (서버·화면이 쓰는 형식)
+# 엔진 진입점: 정답 없이 파일 → 값 + 자동 확정/확인 필요 (서버가 부른다. 명령줄 실행 main_run은 2026-12-02에 지웠다)
 # ============================================================================
-# 실행: python bridgedocs.py run <파일...> [--out 결과.json] [--deskew]
-#   파일: PDF(여러 쪽 가능) 또는 쪽 이미지(png/jpg) 여러 장. 한 번에 문서 하나.
-# 흐름: 쪽 이미지 → (선택) 기울기 보정 → 페이지 OCR → 문서 종류 판별(핵심 단어 먼저, 안 되면 AI) → B경로(OCR 줄 + OCR 없이 다시 읽기 + 이름·숫자 칸 확대 재판독)
-#       → 규칙 검사(크롭 재질문 없음: 오탐만 늘어서 2026-10-24에 뺌) → JSON
+# 흐름: 쪽 이미지·글자 → 등록 양식 판별(칸 이름, 안 되면 AI) → 칸마다 A경로(칸 상자를 PaddleOCR로) 또는 B경로(Qwen)
+#       → 두 번째 판독 + 페이지 글자 대조(verify.decide) → JSON
 
-# 문서 양식(종류·칸·질문·검사 규칙)은 코드에 두지 않는다: DB/기본 양식.json(기본) + 새 문서 종류.json(사용자). 아래는 그 파일에서 만든 표
-from DB.forms import all_builtin_specs, builtin_forms, custom_form, joint_item, label_order, question  # noqa: E402
-
-_FORMS = builtin_forms()
-DOC_FIELDS = {t: {k: s["kind"] for k, s in f["fields"].items()} for t, f in _FORMS.items()}   # 기본 양식의 칸과 종류(kind)
-COMPUTED = {k for k, s in all_builtin_specs().items() if s.get("computed")}     # 모델에 묻지 않고 엔진이 정하는 칸(문서 언어)
-LANG_LABEL = {"ko": "한국어", "en": "영어"}
-LANG_CODE = {v: k for k, v in LANG_LABEL.items()}
-FIELD_LABEL = {k: s["label"] for k, s in all_builtin_specs().items()}
-DOC_TYPE_WORDS = [(t, f["words"]) for t, f in _FORMS.items()]       # 앞이 우선(상가건물임대차를 주택임대차보다 먼저)
-ANSWER_WORDS = DOC_TYPE_WORDS + [(t, f["answer_words"]) for t, f in _FORMS.items() if f.get("answer_words")]   # AI 답을 종류로 바꿀 때
+# 문서 양식은 코드에 두지 않는다: 관리자가 등록한 사용자 양식(storage.custom_forms)만 쓴다. 기본 양식 6종은 2026-12-02에 지웠다
+from DB.forms import custom_form, joint_item, page_anchors, question  # noqa: E402
 
 
-def form_of(doc_type, custom_name=None):
-    """문서 종류 → 양식(기본 양식이면 그 양식, 사용자 양식이면 저장해 둔 칸과 종류). 없으면 None."""
-    if doc_type in _FORMS:
-        return _FORMS[doc_type]
-    return custom_forms().get(custom_name) if doc_type == "custom" and custom_name else None
+MAX_SIDE = 1754      # 이미지 파일의 긴 변이 이보다 크면 줄인다(A4 150dpi와 같은 크기, PDF와 같은 해상도로 읽는다. 결정 70)
 
 
-def detect_doc_type(page_lines_list):
-    text = squash(" ".join(L["text"] for lines in page_lines_list for L in lines)).casefold()
-    for dtype, words in DOC_TYPE_WORDS:
-        if any(w in text for w in words):
-            return dtype
-    return None
+@contextmanager
+def opening():
+    """파일을 여는 동안의 오류를 직원이 읽을 이유로 바꾼다(원래 문구는 영어이고 서버 폴더 경로가 들어 있다)."""
+    try:
+        yield
+    except Image.DecompressionBombError as err:
+        raise ValueError("그림이 너무 커요 — 크기를 줄여 다시 넣어 주세요") from err
+    except (RuntimeError, OSError, SyntaxError) as err:       # SyntaxError: PIL이 깨진 PNG에 낸다
+        if out_of_memory(err):
+            raise
+        raise ValueError("파일을 열 수 없어요 — 비었거나 깨진 파일이 아닌지 확인하세요") from err
 
 
-def _field_page(spec, page_lines_list):
-    for i, lines in enumerate(page_lines_list):
-        if any(w in squash(" ".join(L["text"] for L in lines)) for w in spec.get("page_words", [])):
-            return i
-    return 0
+def open_pdf(path):
+    """내용을 읽어서 연다: 파일을 잡고 있지 않게(깨진 PDF도 지울 수 있게)."""
+    doc = pymupdf.open(stream=Path(path).read_bytes(), filetype="pdf")
+    if doc.needs_pass:
+        raise ValueError("비밀번호가 걸린 PDF예요 — 비밀번호를 없앤 뒤 다시 넣어 주세요")
+    return doc
+
+
+def open_image(path):
+    """이미지 파일 → 바로 세운(휴대폰 사진) RGB. 큰 이미지는 GPU 메모리가 넘치므로 긴 변을 MAX_SIDE로 줄인다.
+    읽기·확인 화면·가린 사본이 모두 이 함수를 써야 상자 자리가 맞는다."""
+    with opening(), Image.open(path) as im:
+        img = ImageOps.exif_transpose(im).convert("RGB")
+    img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+    return img
+
+
+def out_of_memory(err):
+    """GPU(torch·paddle)나 PC의 메모리 부족 오류인지. 이런 오류는 칸이 아니라 문서를 실패로 한다."""
+    text = str(err).lower()
+    return isinstance(err, MemoryError) or any(t in text for t in ("out of memory", "bad alloc", "bad_alloc", "not enough memory"))
 
 
 def load_pages(paths):
-    """PDF·이미지 경로들 → 쪽 이미지 목록(150dpi)."""
+    """PDF·이미지 경로들 → 쪽 이미지 목록(PDF는 150dpi)."""
     pages = []
     for p in map(Path, paths):
         if p.suffix.lower() == ".pdf":
-            pages += [render(pg)[0] for pg in pymupdf.open(p)]
+            with opening():
+                pages += [render(pg)[0] for pg in open_pdf(p)]
         else:
-            pages.append(Image.open(p).convert("RGB"))
+            pages.append(open_image(p))
     return pages
 
 
-def docx_body(lines):
-    """docx 줄 → 질문에 붙일 본문. 긴 문서는 GPU 메모리가 넘치지 않게 값이 있을 만한 줄만 200자씩 남긴다."""
-    if sum(len(L["text"]) for L in lines) > DOCX_MAX_CHARS:
-        lines = [dict(L, text=L["text"][:200]) for L in lines if DOCX_KEEP.search(L["text"])]
-    return "아래는 워드(docx) 문서에서 꺼낸 글자입니다(한 줄에 한 번호, 표는 한 행씩).\n" + "\n".join(f"{i + 1}. {L['text']}" for i, L in enumerate(lines))
-
-
-def text_question(q):
-    """이미지용 질문 → 글자만 주는 질문."""
-    return q.replace("문서 이미지에 인쇄·기재된", "문서에 기재된").replace("이미지", "문서")
-
-
 def read_pages(paths, ocr, deskew=False):
-    """문서 → (쪽 이미지 목록, 쪽별 글자 줄, 쪽별 읽은 길). 읽은 길: 'pdf_text'(PDF 안 글자) | 'ocr' | 'docx'.
+    """문서 → (쪽 이미지 목록, 쪽별 글자 줄, 쪽별 읽은 길). 읽은 길: 'pdf_text'(PDF 안 글자) | 'ocr'.
     PDF는 쪽마다 안의 글자를 믿을 수 있는지 진단해 믿을 수 있으면 그 글자, 아니면 그 쪽만 OCR. 좌표는 모두 150dpi 쪽 이미지 기준."""
-    if len(paths) == 1 and Path(paths[0]).suffix.lower() == ".docx":
-        return [], [docx_lines(paths[0])], ["docx"]
+    for p in paths:
+        if Path(p).suffix.lower() == ".docx":      # DOCX는 읽지 않는다(2026-12-21 결정 53)
+            raise ValueError(DOCX_REJECT)
     layer = {}
     for p in paths:
         if Path(p).suffix.lower() == ".pdf":
-            layer[str(p)] = extract_text_layer(p)
+            with opening():
+                open_pdf(p).close()
+                layer[str(p)] = extract_text_layer(p)
     pages, lines_list, routes = [], [], []
     for p in paths:
         if str(p) in layer:
             info = layer[str(p)]
-            if info and info[0].get("error"):
-                raise ValueError(f"{Path(p).name}: PDF를 열 수 없음({info[0]['error']})")
             for pg, li in zip(pymupdf.open(p), info):
                 img = render(pg)[0]
                 if li["usable"] and li["items"]:
@@ -100,14 +94,26 @@ def read_pages(paths, ocr, deskew=False):
                 else:
                     pages.append(preprocess(img)[0] if deskew else img); lines_list.append(None); routes.append("ocr")
         else:
-            img = Image.open(p).convert("RGB")
+            img = open_image(p)
             pages.append(preprocess(img)[0] if deskew else img); lines_list.append(None); routes.append("ocr")
     for i, pg in enumerate(pages):
         if lines_list[i] is None:
-            tmp = Path(tempfile.gettempdir()) / "_bd_page.png"
-            pg.save(tmp)
-            lines_list[i] = lines_xy(ocr_items(ocr, tmp))
+            lines_list[i] = ocr_lines(ocr, pg)
     return pages, lines_list, routes
+
+
+def ocr_lines(ocr, img):
+    """쪽 이미지 → 글자 줄. OCR에 넘긴 임시 그림은 바로 지운다."""
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d) / "page.png"
+        img.save(tmp)
+        return lines_xy(ocr_items(ocr, tmp))
+
+
+def read_blank(paths, ocr):
+    """빈 서식 파일 → (쪽 이미지 목록, 인쇄 글자 위치). PDF도 그림으로 읽는다: 나중에 올 스캔과 글자가 같은 모양으로 나뉘게."""
+    pages = load_pages(paths)
+    return pages, page_anchors([ocr_lines(ocr, pg) for pg in pages], [pg.size for pg in pages])
 
 
 JOINT_PRE = ("이것은 문서 이미지에 인쇄·기재된 글자를 그대로 옮겨 적는 작업입니다. 아래 항목마다 값을 찾아 "
@@ -136,7 +142,7 @@ def parse_joint(ans, keys):
             for k, v in data.items() if k in keys and v is not None}
 
 
-def joint_answers(model, proc, fm, keys_by_page, pages, lines_list, is_docx, check):
+def joint_answers(model, proc, fm, keys_by_page, pages, lines_list, check):
     """문서를 두 번만 읽는다(쪽마다): 1차 = 사진 + OCR 줄, 2차 = 사진만. 1차 JSON에 빠진 칸만 칸마다 따로 묻는다.
     -> {칸: {"ans", "ans2"(없으면 None), "strict2": True}}"""
     out = {}
@@ -144,53 +150,70 @@ def joint_answers(model, proc, fm, keys_by_page, pages, lines_list, is_docx, che
         q = joint_question(fm, keys)
         budget = 40 * len(keys) + 40
         check()
-        if is_docx:
-            first = parse_joint(ask_text(model, proc, docx_body(lines_list[0]) + "\n\n" + text_question(q), max_new=budget), keys)
-            second = {}
-        else:
-            first = parse_joint(ask(model, proc, pages[pi], with_ocr(q, lines_list[pi]), max_new=budget)[0], keys)
-            check()
-            second = parse_joint(ask(model, proc, pages[pi], q, max_new=budget)[0], keys)
+        first = parse_joint(ask(model, proc, pages[pi], with_ocr(q, lines_list[pi]), max_new=budget)[0], keys)
+        check()
+        second = parse_joint(ask(model, proc, pages[pi], q, max_new=budget)[0], keys)
         for k in keys:
             if k not in first:     # JSON이 깨졌거나 칸이 빠짐: 그 칸만 예전처럼 따로 묻는다
                 check()
                 one = question(fm["fields"][k])
-                first[k] = (ask_text(model, proc, docx_body(lines_list[0]) + "\n\n" + text_question(one)) if is_docx
-                            else ask(model, proc, pages[pi], with_ocr(one, lines_list[pi]), max_new=64)[0])
+                first[k] = ask(model, proc, pages[pi], with_ocr(one, lines_list[pi]), max_new=64)[0]
             out[k] = {"ans": first[k], "ans2": second.get(k), "strict2": True, "norm_c": False}
     return out
 
 
-# ───────── 문서 종류: AI가 판단(2026-10-28 결정). 답을 알아듣지 못하면 정해 둔 단어로 찾는다 ─────────
+# ───────── 문서 종류: 등록 양식의 고유 인쇄 글자로 판별(Qwen 없이). 확실하지 않으면 '양식 모름' → B경로 ─────────
 TYPE_PRE = "이 문서가 어떤 문서인지 판단하세요."
 NEW_TYPE_Q = ("이 문서에서 꼭 필요한 항목(사람 이름·날짜·금액·주소·번호 등)을 골라, 항목 이름을 키로 문서에 적힌 값을 그대로 "
               "JSON 객체 하나로만 답하세요(설명·문장 없이). 항목은 15개 이하로 고르세요.")
+FORM_MIN = 0.5       # 1등 양식의 고유 글자가 이만큼 이상 쪽에 있어야 그 양식
+FORM_GAP = 0.2       # 1등과 2등의 점수 차이가 이보다 작으면 '양식 모름'(2026-12-02 사용자 결정)
 
 
-def type_question():
-    names = list(DOC_TYPE_LABEL.values()) + list(custom_types())
-    return (TYPE_PRE + " 아래 목록 중 하나면 그 이름을 그대로 적고, 목록에 없으면 문서 제목(문서 이름)을 적으세요. "
-            "설명 없이 이름만 한 줄로 답하세요.\n목록: " + ", ".join(names))
+def _form_tokens(fm):
+    """양식의 글자 낱말(2자 이상). 서식 인쇄 글자(words)가 없으면(옛 등록) 칸 이름으로."""
+    src = fm.get("words") or list(fm["fields"])
+    return {w for t in src for w in map(squash, str(t).split()) if len(w) >= 2}
 
 
-def resolve_ai_type(ans):
-    """AI 답 → (문서 종류 키 또는 'custom', 새 종류 이름). 알아듣지 못하면 (None, None)."""
+def form_scores(lines_list, forms):
+    """양식마다 '다른 등록 양식에는 없는 낱말'이 쪽 글자에 있는 비율 → [(이름, 점수)] 높은 순.
+    성명·주소처럼 여러 서식에 다 있는 글자는 판별에 쓰지 않는다(2026-12-02 220장 측정: 칸 이름 판별은 157장을 틀림)."""
+    text = squash(" ".join(L["text"] for lines in lines_list for L in lines))
+    toks = {n: _form_tokens(fm) for n, fm in forms.items()}
+    out = []
+    for n, t in toks.items():
+        own = t - set().union(*(v for k, v in toks.items() if k != n))
+        own = own or t
+        out.append((n, sum(w in text for w in own) / len(own) if own else 0.0))
+    return sorted(out, key=lambda x: -x[1])
+
+
+def match_form(lines_list, forms):
+    """→ (양식 이름 또는 None, 점수 목록). 1등이 FORM_MIN 미만이거나 2등과 FORM_GAP 미만 차이면 None(양식 모름)."""
+    ranked = form_scores(lines_list, forms)
+    if not ranked or ranked[0][1] < FORM_MIN or (len(ranked) > 1 and ranked[0][1] - ranked[1][1] < FORM_GAP):
+        return None, ranked
+    return ranked[0][0], ranked
+
+
+def type_question(names):
+    listed = (" 아래 목록 중 하나면 그 이름을 그대로 적고, 목록에 없으면 문서 제목(문서 이름)을 적으세요. "
+              if names else " 문서 제목(문서 이름)을 적으세요. ")
+    return TYPE_PRE + listed + "설명 없이 이름만 한 줄로 답하세요." + ("\n목록: " + ", ".join(names) if names else "")
+
+
+def resolve_ai_type(ans, names=()):
+    """AI 답 → (등록 양식 이름, None) 또는 (None, 새 종류 이름). 알아듣지 못하면 (None, None)."""
     a = (ans or "").strip().splitlines()[0].strip(" '\"「」[]*.") if (ans or "").strip() else ""
     if not a or len(a) > 30 or garbled(a) or "{" in a:
         return None, None
-    sq = squash(a)      # AI가 띄어쓰기만 다르게 답해도 알려진 종류로
-    t = resolve_type(a) or next((k for k, lab in DOC_TYPE_LABEL.items()
-                                 if any(x and squash(x) in sq for x in [lab, *lab.split("·")])), None)
-    t = t or next((d for d, words in ANSWER_WORDS if any(w in sq.casefold() for w in words)), None)
-    if t:
-        return t, None
-    return "custom", a
+    hit = next((n for n in names if squash(n) and squash(n) in squash(a)), None)     # 띄어쓰기만 달라도 같은 양식
+    return (hit, None) if hit else (None, a)
 
 
-def ask_doc_type(model, proc, pages, lines_list, is_docx):
-    q = type_question()
-    if is_docx:
-        return ask_text(model, proc, docx_body(lines_list[0]) + "\n\n" + q, max_new=32)
+def ask_doc_type(model, proc, pages, lines_list, names):
+    q = type_question(names)
     return ask(model, proc, pages[0], with_ocr(q, lines_list[0]), max_new=32)[0]
 
 
@@ -205,137 +228,244 @@ def parse_json_obj(ans):
             for k, v in data.items() if str(k).strip() and v is not None} if isinstance(data, dict) else {}
 
 
-def custom_fields(model, proc, name, pages, lines_list, is_docx, check):
-    """처음 보는 문서 종류 읽기(모든 쪽): AI가 쪽마다 칸을 골라 읽고(합쳐 15개까지) 모두 사용자 확인.
-    저장해 둔 사용자 양식은 form_of()로 read_fields()를 탄다. -> (fields, 처음 보는 종류인지=True)"""
+def label_items(got):
+    """AI가 고른 칸 중 이름이 글자 없이 숫자·기호뿐인 것('1'·'7.' 같은 줄 번호)은 칸이 아니다."""
+    return {k: v for k, v in got.items() if re.search(r"[가-힣A-Za-z]", k)}
+
+
+NEW_FIELDS_MAX = 15      # 양식 모름 문서에서 찾는 칸 수. 다 차면 뒤쪽은 읽지 않는다
+
+
+def unread_pages(fm, out, n):
+    """n쪽 문서에서 읽지 않은 뒤쪽 번호들(화면 알림용, 결정 91). 등록 양식은 칸이나 인쇄 글자가 있는 마지막 쪽까지(AI 칸은 1쪽),
+    양식 모름(fm=None)은 칸을 다 채운 쪽까지 읽는다."""
+    if fm:
+        last = max([1] + [sp["box"]["page"] for sp in fm["fields"].values() if sp.get("box")] + [a.get("page", 1) for a in fm["anchors"]])
+    else:
+        last = max(o["page"] for o in out) if len(out) >= NEW_FIELDS_MAX else n
+    return list(range(last + 1, n + 1))
+
+
+def custom_fields(model, proc, name, pages, lines_list, check):
+    """처음 보는 문서 종류(모든 쪽): AI가 쪽마다 칸을 골라 읽는다(합쳐 15개까지).
+    -> (양식(칸 종류는 이름으로 짐작), {칸: 첫 값}, {칸: 쪽 번호(0부터)})"""
     first, page_of = {}, {}
     for i in range(len(lines_list)):
         check()
-        if len(first) >= 15:
+        if len(first) >= NEW_FIELDS_MAX:
             break
-        if is_docx:
-            got = parse_json_obj(ask_text(model, proc, docx_body(lines_list[i]) + "\n\n" + NEW_TYPE_Q, max_new=600))
-        else:
-            got = parse_json_obj(ask(model, proc, pages[i], with_ocr(NEW_TYPE_Q, lines_list[i]), max_new=600)[0])
-        for k, v in got.items():
-            if k not in first and len(first) < 15:
-                first[k], page_of[k] = v, i + 1
-    out = [{"key": lab, "label": lab, "kind": "text", "value": v, "status": "review",
-            "reason": "처음 보는 문서 종류 — 칸 이름과 값을 확인하세요", "candidates": [v] if v else [],
-            "page": page_of.get(lab, 1), "line_box": None, "compare": ""} for lab, v in first.items()]
-    return out, True
+        got = parse_json_obj(ask(model, proc, pages[i], with_ocr(NEW_TYPE_Q, lines_list[i]), max_new=600)[0])
+        for k, v in label_items(got).items():
+            if k not in first and len(first) < NEW_FIELDS_MAX:
+                first[k], page_of[k] = v, i
+    return custom_form(name, list(first)), first, page_of
 
 
 class Cancelled(Exception):
     """사용자가 취소함: 읽던 문서는 버린다."""
 
 
-def process_document(paths, model, proc, ocr, deskew=False, stop=None, mode="field", want=None):
-    """정답 없이 문서 하나를 처리한다. -> dict(source, files, route, doc_type, pages, fields[...], summary) 또는 error.
-    fields 각 항목: key, label, kind, value, status('auto'=자동 확정 | 'review'=사람 확인), reason, candidates, page, line_box.
-    stop: 부를 때마다 True면 Cancelled를 던진다(AI에게 묻기 전마다 확인).
-    mode: 'field' = 칸마다 묻기(+일부 칸 다시 읽기) | 'joint' = 쪽마다 두 번만 묻고 두 답이 다른 칸은 사용자 판단.
-    want: 사용자가 읽기 전에 고른 칸 이름들. 있으면 문서 종류와 상관없이 그 칸만 읽는다(없으면 AI가 정한 칸)."""
+def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None):
+    """정답 없이 문서 하나를 처리한다. -> dict(source, files, route, doc_type, doc_name, new_type, pages, fields[...], summary) 또는 error.
+    fields 각 항목: key, label, kind, value, status('auto'|'review'), reason, candidates, page, line_box,
+    path('A' = 칸 상자를 PaddleOCR로 | 'B' = Qwen), checks{second, page}.
+    stop: 부를 때마다 True면 Cancelled를 던진다(모델에 묻기 전마다 확인).
+    form: 직원이 고른 양식 이름. 판별을 건너뛰고 그 양식으로 읽는다(""이면 양식 없음 = AI로 읽기, 결정 42·74)."""
     def check():
         if stop and stop():
             raise Cancelled()
     pages, lines_list, routes = read_pages(paths, ocr, deskew)
     check()
-    is_docx = routes == ["docx"]
     base = {"source": [Path(p).name for p in paths], "files": [str(Path(p).resolve()) for p in paths], "deskew": deskew,
-            "route": routes, "pages": len(lines_list)}
-    # 종합설계 요약 2번: OCR 글자의 핵심 단어로 먼저 판별하고, 못 하면 AI에게 묻는다(사용자가 등록한 종류도 여기서)
-    doc_type, custom_name = detect_doc_type(lines_list), None
-    if doc_type is None:
-        doc_type, custom_name = resolve_ai_type(ask_doc_type(model, proc, pages, lines_list, is_docx))
+            "route": routes, "pages": len(lines_list), "doc_type": "custom",
+            # 양식 등록 제안(SPEC-020)에 쓴다: 쪽 크기와 글자 위치(결과 JSON에만, 양식에는 값을 빼고 저장)
+            "page_sizes": [list(p.size) for p in pages], "page_anchors": page_anchors(lines_list, [p.size for p in pages])}
+    forms = custom_forms()
+    name, ranked = match_form(lines_list, forms)
+    if form is not None:
+        if form and form not in forms:
+            raise ValueError(f"'{form}' 양식이 없어요")
+        name = form or None
+    new_name = None
+    if name is None:        # 양식 모름: 등록 양식으로 읽지 않는다(B경로 = 자동 확정 없음). AI에게는 문서 이름만 묻는다
+        _, new_name = resolve_ai_type(ask_doc_type(model, proc, pages, lines_list, []), [])
+        new_name = new_name or UNNAMED
         check()
-    if want:      # 사용자가 읽기 전에 고른 칸: 칸 이름으로 종류를 짐작해 기본 양식과 같은 검사를 받는다
-        name = DOC_TYPE_LABEL.get(doc_type) or custom_name or "고른 칸"
-        out = read_fields(custom_form(name, want), model, proc, pages, lines_list, is_docx, check)
-        n_rev = sum(o["status"] == "review" for o in out)
-        return {**base, "doc_type": doc_type if doc_type in DOC_TYPE_LABEL else "custom", "doc_name": name, "new_type": False,
-                "fields": out, "summary": {"auto": len(out) - n_rev, "review": n_rev}}
-    if doc_type is None:
-        return {**base, "doc_type": None, "fields": [], "summary": {"auto": 0, "review": 0},
-                "error": "문서 종류를 알 수 없음(AI도 정해 둔 단어로도 판단하지 못함)"}
-    fm = form_of(doc_type, custom_name)
-    if fm is None:      # 처음 보는 종류: AI가 칸을 골라 읽고 모두 사용자 확인
-        out, new = custom_fields(model, proc, custom_name, pages, lines_list, is_docx, check)
-        n_rev = sum(o["status"] == "review" for o in out)
-        return {**base, "doc_type": "custom", "doc_name": custom_name, "new_type": new, "fields": out,
-                "summary": {"auto": len(out) - n_rev, "review": n_rev}}
-    out = read_fields(fm, model, proc, pages, lines_list, is_docx, check, mode)
+    base["form_match"] = {"status": "chosen" if form is not None else "matched" if name else "unknown", "scores": [[n, round(v, 2)] for n, v in ranked[:3]]}
+    if name:
+        out = read_fields(forms[name], model, proc, ocr, pages, lines_list, check)
+    else:
+        fm, first, page_of = custom_fields(model, proc, new_name, pages, lines_list, check)
+        out = read_new_fields(fm, first, page_of, model, proc, pages, lines_list, check)
+    if name:
+        out = apply_trial(forms[name], out)
+        if form and not forms[name]["anchors"]:     # 자리를 맞춰 볼 글자가 없으면 직원이 고른 양식이 맞는지 알 수 없다
+            out = [flag_review(o, R_CHOSEN) for o in out]
+    if any(map(is_english, lines_list)):
+        out = [flag_review(o, R_ENGLISH) for o in out]
     n_rev = sum(o["status"] == "review" for o in out)
-    return {**base, "doc_type": doc_type, "doc_name": fm["name"], "new_type": False, "fields": out,
+    return {**base, "doc_name": name or new_name, "new_type": not name, "fields": out,
+            "unread_pages": unread_pages(forms[name] if name else None, out, len(pages)),
             "summary": {"auto": len(out) - n_rev, "review": n_rev}}
 
 
-def read_fields(fm, model, proc, pages, lines_list, is_docx, check, mode="field"):
-    """양식(기본·사용자 구분 없음)의 칸을 읽고 환각검증을 거친 칸 목록.
-    mode: 'field' = 칸마다 묻기(+모든 칸 OCR 없이 다시 읽기, 이름·숫자 칸 확대 재판독) | 'joint' = 쪽마다 두 번만 묻기."""
-    names = [f"p{i + 1}" for i in range(len(lines_list))]
-    cache = dict(zip(names, lines_list))
+UNNAMED = "이름 없는 문서"
+R_ENGLISH = "영어 문서(아직 측정하지 않음) — 확인하세요"
+R_CHOSEN = "직원이 고른 양식의 자리를 확인할 수 없음 — 확인하세요"
+R_TRIAL = "새 양식 시험 기간(처음 5건) — 확인하세요"
+
+
+def is_english(lines):
+    """이 쪽에 영문자가 한글보다 많은지(결정 81). 숫자·기호는 세지 않는다. 글자가 없는 쪽은 False."""
+    text = "".join(L["text"] for L in lines or [])
+    return len(re.findall("[A-Za-z]", text)) > sum(map(is_hangul, text))
+
+
+def apply_trial(fm, out):
+    """시험 기간 양식(SPEC-020)이면 자동 확정 칸도 확인 필요로."""
+    if not fm.get("trial_left"):
+        return out
+    return [{**o, "status": "review", "reason": R_TRIAL} if o["status"] == "auto" else o for o in out]
+
+
+def b_second(model, proc, img, lines, spec, first, ans2):
+    """B경로 두 번째 판독: 이름·번호·날짜·기관명 칸은 값이 있는 줄을 잘라 확대해 다시, 나머지는 OCR 없이 쪽 전체로 다시 읽은 값(ans2)."""
+    if zoom_second(spec):
+        v = clean(spec["kind"], first or "", spec)
+        occ = [i for i, _ in occurrences(spec["kind"], v, lines) if i >= 0] if v not in ("", "없음") else []
+        if occ:
+            return zoom_raw(model, proc, img, lines[occ[0]])
+    return ans2
+
+
+def _row(key, sp, r, page, box, path, lines):
+    if box is None and r["value"]:      # B경로: 값이 적힌 줄에서 값 글자 자리(확인 화면 표시·양식 등록 제안 상자)
+        occ = [i for i, _ in occurrences(sp["kind"], r["value"], lines) if i >= 0]
+        box = value_box(lines[occ[0]], r["value"]) if occ else None
+    return {"key": key, "label": sp["label"], "kind": sp["kind"], "page": page + 1, "line_box": box, "path": path,
+            "source_of_box": "상자" if path == "A" else "AI", **r}
+
+
+def value_box(L, value):
+    """줄 안에서 값 글자 자리만큼 자른 상자 [x0, y0, x1, y1](라벨 뺌). 줄 글에 값이 없거나 두 번 이상 나오면(어느 자리인지 모름) 줄 전체.
+    shortcut: 표기를 정리한 값(날짜 '2026-10-31' 등)은 줄 전체로 둔다, 관리자가 상자를 고치면 된다."""
+    parts, text, offs = line_parts(L)
+    ms = list(re.finditer(r"\s*".join(map(re.escape, re.sub(r"\s", "", value))), text))
+    rs = span_rects(parts, offs, ms[0].start(), ms[0].end(), pad=0) if len(ms) == 1 else []
+    if not rs:
+        return [round(L[k]) for k in ("x0", "y0", "x1", "y1")]
+    return [round(min(r[0] for r in rs)), round(min(r[1] for r in rs)), round(max(r[2] for r in rs)), round(max(r[3] for r in rs))]
+
+
+def _b_decide(sp, first, ans2, page, model, proc, pages, lines_list):
+    try:
+        second, failed = b_second(model, proc, pages[page], lines_list[page], sp, first, ans2), False
+    except Exception as err:   # 두 번째 판독 실패: 그 칸만 사용자 확인
+        if out_of_memory(err):
+            raise
+        second, failed = None, True
+    return decide(sp, first, second, lines_list[page], path="B", second_failed=failed)
+
+
+def read_fields(fm, model, proc, ocr, pages, lines_list, check):
+    """등록 양식 읽기. 칸 상자가 있는 칸 = A경로(read_a_field), 없는 칸 = B경로(Qwen이 OCR 줄을 근거로).
+    상자의 쪽이 문서에 없는 칸은 읽지 않고 빈 값·확인 필요(다른 쪽 사람의 값이 들어가지 않게, 결정 78)."""
     specs = fm["fields"]
-    fields, answers = {}, {}
-    if mode == "joint":
-        by_page = {}
-        for key, sp in specs.items():
-            if not sp.get("computed"):
-                by_page.setdefault(_field_page(sp, lines_list), []).append(key)
-        got = joint_answers(model, proc, fm, by_page, pages, lines_list, is_docx, check)
-        page_of = {k: pi for pi, keys in by_page.items() for k in keys}
-        for key in got:
-            answers[("doc", key)] = got[key]
-        for key, sp in specs.items():     # 칸 순서는 양식의 순서대로
-            if key in page_of:
-                fields[key] = {"value": "", "kind": sp["kind"], "page": page_of[key] + 1, "region": None, "b_skip": False, "spec": sp}
+    asked = [k for k, sp in specs.items() if not sp.get("box")]
+    got = joint_answers(model, proc, fm, {0: asked}, pages, lines_list, check) if asked else {}
+    out, aligned = [], {}
     for key, sp in specs.items():
-        if sp.get("computed") or mode == "joint":
-            continue
-        kind = sp["kind"]
         check()
-        pi = _field_page(sp, lines_list)
-        q = question(sp)
-        if is_docx:     # 쪽 이미지가 없으니 글자만 묻는다. 두 번째 판독(OCR 없이 이미지로 다시 묻기)은 할 수 없다
-            row = {"ans": ask_text(model, proc, docx_body(lines_list[0]) + "\n\n" + text_question(q)), "norm_c": False}
+        if sp.get("box") and sp["box"]["page"] > len(pages):
+            r = decide(sp, "", None, [], path="A")
+            out.append(_row(key, sp, {**r, "reason": "칸 상자 쪽이 문서에 없음 — " + r["reason"]}, 0, None, "A", []))
+        elif key not in asked:
+            pi = sp["box"]["page"] - 1
+            if pi not in aligned:
+                aligned[pi] = align_page(fm, pages[pi], lines_list[pi], pi + 1)
+            img, m, failed = aligned[pi]
+            r = read_a_field(sp, model, proc, ocr, img, lines_list[pi], check)
+            box = box_pixels(sp["box"], img.size)
+            out.append(_row(key, sp, flag_review(r, R_ALIGN) if failed else r, pi,
+                            to_page(m, box) if m else list(box), "A", lines_list[pi]))
         else:
-            row = {"ans": ask(model, proc, pages[pi], with_ocr(q, lines_list[pi]), max_new=64)[0], "norm_c": False}
-            # 종합설계 요약 3번 ② 모든 칸을 OCR 없이 다시 읽기, ③ 이름·기관명(과 숫자 칸)은 그 영역을 확대해 다시 읽기
-            v = clean(kind, row["ans"], sp)
-            try:
-                row["ans2"] = ask(model, proc, pages[pi], q, max_new=64)[0]
-                if v not in ("", "없음") and sp.get("zoom") == "number":
-                    row["zoom"] = zoom_number(model, proc, pages[pi], lines_list[pi], kind, v)
-                elif v not in ("", "없음") and zooms_name(sp):
-                    row["zoom"] = zoom_name(model, proc, pages[pi], lines_list[pi], kind, v)
-            except Exception:   # 두 번째 판독 실패: 그 칸은 사용자 확인
-                row["second_failed"] = True
-        answers[("doc", key)] = row
-        fields[key] = {"value": "", "kind": kind, "page": pi + 1, "region": None, "b_skip": False, "spec": sp}
-    gt = {"doc": {"doc_type": fm["id"], "rules": fm["rules"], "pages": names, "fields": fields}}
-    chk = compute_checks(gt, ["doc"], answers, cache)
-    out = []
-    for key, f in fields.items():
-        c = chk[("doc", key)]
-        lines = lines_list[f["page"] - 1]
-        occ = [i for i, _ in occurrences(f["kind"], c["value"], lines) if i >= 0] if c["value"] and not is_docx else []
-        box = [round(lines[occ[0]][k]) for k in ("x0", "y0", "x1", "y1")] if occ else None
-        failed = answers[("doc", key)].get("second_failed")
-        review = c["pol"] or garbled(answers[("doc", key)]["ans"]) or failed
-        ans2 = answers[("doc", key)].get("ans2")
-        # 두 번째 판독이 다른 칸 값(이름 자리에 주소 등)을 답하면 후보 버튼에 넣지 않는다
-        second = clean(f["kind"], ans2, f["spec"]) if ans2 else ""
-        cands = list(dict.fromkeys(v for v in (c["value"], second if format_ok(f["kind"], second, f["spec"]) else "", c.get("suggest") or "") if v)) if review else []
-        out.append({"key": key, "label": f["spec"]["label"], "kind": f["kind"], "value": c["value"],
-                    "status": "review" if review else "auto",
-                    "reason": (c["reason"] or ("두 번째 판독 실패 — 확인하세요" if failed else "")) if review else "",
-                    "candidates": cands, "page": f["page"], "line_box": box,
-                    # 확인 화면에 보여 줄 비교 값 하나(2026-10-28 결정): 읽은 값과 다른 첫 후보
-                    "compare": next((x for x in cands if x != c["value"]), "")})
-    for key, sp in specs.items():
-        if sp.get("computed") == "lang":
-            out.append(lang_field(lines_list, key, sp["label"]))
+            g = got.get(key, {})
+            r = _b_decide(sp, g.get("ans", ""), g.get("ans2"), 0, model, proc, pages, lines_list)
+            out.append(_row(key, sp, r, 0, None, "B", lines_list[0]))
     return out
+
+
+def align_page(fm, img, lines, page):
+    """A경로 칸을 자르기 전에 페이지를 등록 서식 자리에 맞춘다 → (읽을 이미지, 변환 또는 None, 정렬 실패 여부).
+    인쇄 글자 위치가 저장되지 않은 옛 양식은 그대로 읽는다."""
+    if not fm.get("anchors"):
+        return img, None, False
+    m = find_transform(lines, fm["anchors"], page, img.size)
+    return (img, None, True) if m is None else (warp(img, m), m, False)
+
+
+def read_a_field(sp, model, proc, ocr, img, lines, check):
+    """A경로 칸 하나(2026-12-02 사용자 결정).
+    첫 값 = 상자 자리를 PaddleOCR로. 상자 안 인쇄 글자는 뺀다(빼고 비면 확인 필요).
+    두 번째 판독 = 이름·번호·날짜·기관·주소 칸은 같은 상자를 확대해 Qwen에 OCR 힌트 없이, 나머지는 확대해 PaddleOCR로
+    (이때 OCR 확신도가 낮으면 확인 필요). 글자가 상자 가장자리에 걸리면 어느 칸이든 확인 필요(잘린 값)."""
+    printed = sp.get("printed", [])
+    first, second, failed, warn, a = "", None, False, "", {}
+    try:        # OCR·모델 오류는 그 칸만 사용자 확인(문서 전체를 멈추지 않음)
+        a = read_box_info(ocr, img, sp["box"], cands=common_on())
+        first = strip_printed(a["text"], printed)
+        if a["text"] and not first:
+            warn = R_PRINTED
+        elif a["edge"]:
+            warn = R_EDGE
+        if zoom_second(sp):
+            check()
+            x0, y0, x1, y1 = box_pixels(sp["box"], img.size)
+            second = strip_printed(zoom_raw(model, proc, img, {"x0": x0, "y0": y0, "x1": x1, "y1": y1}), printed)
+        else:
+            b = read_box_info(ocr, img, sp["box"], scale=SECOND_SCALE)
+            second = strip_printed(b["text"], printed)
+            if not warn and min(a["score"], b["score"]) < CONF_MIN:
+                warn = R_CONF
+    except Cancelled:
+        raise
+    except Exception as err:
+        if out_of_memory(err):
+            raise
+        failed = True
+    r = decide(sp, first, second, lines, path="A", second_failed=failed)
+    if not failed and a.get("cands") is not None:
+        r = ocr_candidate_check(sp, r, a["cands"], second)
+    # 측정용 기록(값·상태에는 쓰지 않음): 가장자리 기준 비교(결정 61), 조각별 OCR 후보(FEAT-039 순위 표)
+    r = {**r, "checks": {**r["checks"], "edge_over": a.get("edge_over"), "glyph_h": a.get("glyph_h"),
+                         "ocr_cands": [[t for t, _ in c] for c in a["cands"]] if a.get("cands") else None}}
+    if warn == R_PRINTED:       # 값이 서식 인쇄 글자뿐: 빈 값 사유 대신 이 사유로
+        return {**r, "status": "review", "reason": R_PRINTED}
+    return flag_review(r, warn)
+
+
+def ocr_candidate_check(sp, r, pieces, second):
+    """OCR 후보(FEAT-039, 공통 검사). Qwen(두 번째 판독) 값이 2등 이하 후보로 만든 값과 같으면 확인 필요로 보내고 그 후보를 맨 앞에.
+    1·2등 확률 차이는 checks.ocr_gap에 기록만 한다(확인 필요 사유 아님, 결정 65). 값은 바꾸지 않는다."""
+    gaps = [g for g in map(ocr_gap, pieces) if g is not None]
+    r = {**r, "checks": {**r["checks"], "ocr_gap": round(min(gaps), 4) if gaps else None}}
+    alt = next((v for v in alternatives(pieces) if second and same_value(sp, v, second)), None)
+    if alt and not same_value(sp, r["value"], second):
+        cands = [alt] + [c for c in r.get("candidates", []) if c != alt]
+        reason = r["reason"] if r["status"] == "review" and r["reason"] else R_OCR_QWEN     # 앞선 사유(형식 등)는 둔다
+        return {**r, "status": "review", "reason": reason, "candidates": cands}
+    return r
+
+
+def read_new_fields(fm, first, page_of, model, proc, pages, lines_list, check):
+    """처음 보는 종류의 칸: 쪽마다 OCR 없이 한 번 더 묻고(두 번째 판독) B경로로 판정."""
+    second = {}
+    for pi in sorted(set(page_of.values())):
+        keys = [k for k in first if page_of[k] == pi]
+        check()
+        second.update(parse_joint(ask(model, proc, pages[pi], joint_question(fm, keys), max_new=40 * len(keys) + 40)[0], keys))
+    return [_row(k, fm["fields"][k], _b_decide(fm["fields"][k], v, second.get(k), page_of[k], model, proc, pages, lines_list),
+                 page_of[k], None, "B", lines_list[page_of[k]]) for k, v in first.items()]
 
 
 def group_documents(files):
@@ -348,63 +478,25 @@ def group_documents(files):
     return [[f for _, f in sorted(v)] for v in docs.values()]
 
 
-ROUTE_LABEL = {"pdf_text": "PDF 안 글자", "ocr": "OCR", "docx": "docx 글자"}
-SUPPORTED = (".pdf", ".png", ".jpg", ".jpeg", ".docx")
+ROUTE_LABEL = {"pdf_text": "PDF 안 글자", "ocr": "OCR"}
+SUPPORTED = (".pdf", ".png", ".jpg", ".jpeg")
+DOCX_REJECT = "이 파일은 읽을 수 없어요. Word에서 PDF로 저장한 뒤 넣어 주세요."
 
 
-def main_run():
-    ap = argparse.ArgumentParser(description="문서 입력 → 분석 → 환각검증 → 판별 화면(브라우저)에서 확인·내보내기")
-    ap.add_argument("files", nargs="+", type=Path, help="PDF·이미지·docx 여러 개. 'X_p1.png, X_p2.png'는 한 문서로 묶음")
-    ap.add_argument("--out", type=Path, default=Path("결과"), help="결과 폴더(문서별 JSON + 결과보기.html)")
-    ap.add_argument("--deskew", action="store_true", help="스캔본 기울기 보정")
-    ap.add_argument("--no-open", action="store_true", help="브라우저를 열지 않음")
-    args = ap.parse_args()
-    bad = [f for f in args.files if not f.exists() or f.suffix.lower() not in SUPPORTED]
-    if bad:
-        sys.exit("오류: 없거나 지원하지 않는 파일 — " + ", ".join(map(str, bad)) + f" (지원: {', '.join(SUPPORTED)})")
-    groups = group_documents(args.files)
-    model, proc = load("Qwen/Qwen3-VL-4B-Instruct", "bfloat16")
-    ocr = make_ocr()
-    args.out.mkdir(parents=True, exist_ok=True)
-    docs = []
-    for paths in groups:
-        t0 = time.time()
-        try:
-            r = process_document(paths, model, proc, ocr, deskew=args.deskew)
-        except ValueError as e:
-            print("건너뜀:", e)
-            continue
-        stem = re.sub(r"_p\d+$", "", Path(paths[0]).stem)
-        (args.out / f"{stem}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
-        route = "·".join(dict.fromkeys(ROUTE_LABEL[x] for x in r["route"]))
-        if r.get("error"):
-            print(f"건너뜀: {stem} — {r['error']}")
-            continue
-        print(f"{stem}: {DOC_TYPE_LABEL[r['doc_type']]} · {route} · 자동 확정 {r['summary']['auto']} / 확인 필요 {r['summary']['review']} · {time.time() - t0:.1f}초")
-        docs.append(r)
-    if not docs:
-        sys.exit("오류: 처리된 문서가 없음")
-    page = args.out / "결과보기.html"
-    page.write_text(render_view(docs), encoding="utf-8")
-    print("판별 화면:", page.resolve())
-    if not args.no_open:
-        import webbrowser
-        webbrowser.open(page.resolve().as_uri())
-
-
-DOC_TYPE_LABEL = {t: _FORMS[t]["name"] for t in label_order()}      # 화면·목록에 보일 순서
 STATUS_LABEL = {"auto": "자동 확정", "confirmed": "사용자 확인", "edited": "사용자 수정", "review": "확인 필요"}
-EXPORT_COLUMNS = ["파일", "문서 종류", "항목", "값", "상태", "처음 읽은 값", "확인 사유", "쪽"]
+EXPORT_COLUMNS = ["파일", "문서 종류", "항목", "값", "상태", "확인 사유", "쪽"]
 
 
 # 함수 안에서만 쓰는 다른 기능의 이름: 맨 아래에서 불러온다(서로 부르는 기능끼리 순환해도 됨)
-from DB.storage import custom_forms, custom_types  # noqa: E402,F401
-from Fuc.docx_read.docx_read import DOCX_KEEP, DOCX_MAX_CHARS, ask_text, docx_lines  # noqa: E402,F401
-from Fuc.hallucination_check.hallucination_check import compute_checks, format_ok, lang_field, occurrences, squash, zoom_name, zoom_number, zooms_name  # noqa: E402,F401
-from Fuc.make_doc.make_doc import resolve_type  # noqa: E402,F401
+from DB.storage import custom_forms  # noqa: E402,F401
+from Fuc.hallucination_check.hallucination_check import occurrences, squash, zoom_raw  # noqa: E402,F401
 from Fuc.path_a_ocr.path_a_ocr import lines_xy, make_ocr, ocr_items  # noqa: E402,F401
 from Fuc.path_b_vlm.path_b_vlm import ask, garbled, load, with_ocr  # noqa: E402,F401
-from Fuc.pdf_text.pdf_text import extract_text_layer  # noqa: E402,F401
+from Fuc.pdf_text.pdf_text import extract_text_layer, is_hangul  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
-from Fuc.view.view import render_view  # noqa: E402,F401
+from Fuc.hallucination_check.verify import R_ALIGN, R_CONF, R_EDGE, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, zoom_second  # noqa: E402,F401
+from Fuc.path_a_ocr.ctc_beam import alternatives, ocr_gap  # noqa: E402
+from Fuc.redact.redact import line_parts, span_rects  # noqa: E402
+from Fuc.path_a_ocr.align import find_transform, to_page, warp  # noqa: E402
+from Fuc.path_a_ocr.box_read import CONF_MIN, SECOND_SCALE, box_pixels, read_box, read_box_info, strip_printed  # noqa: E402,F401

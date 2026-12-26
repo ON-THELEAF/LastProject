@@ -1,6 +1,17 @@
-import { useState, type DragEvent } from "react";
-import { call, pickFiles, report, upload, type Template } from "./api";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { flushSync } from "react-dom";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Button as AstryxButton } from "@astryxdesign/core/Button";
+import { Dialog } from "@astryxdesign/core/Dialog";
+import { FileInput } from "@astryxdesign/core/FileInput";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { call, report, upload, type Template } from "./api";
 import { Badge, Button, Icon } from "./ui";
+import { clampZoom, fitScale, MAX, MIN, paperScale, STEP } from "./zoom";
 
 // 문단 글자에서 빈칸 {{…}}만 파랗게
 function Paragraph({ text }: { text: string }) {
@@ -8,11 +19,37 @@ function Paragraph({ text }: { text: string }) {
   return <p className="managed-copy">{parts.map((p, i) => (/^\{\{/.test(p) ? <b key={i}>{p}</b> : p))}</p>;
 }
 
+// 종이 크기: 100% = 가운데 칸의 폭에 맞춘 크기. 칸의 폭이 바뀌면 같은 비율로 따라간다
+function useZoom() {
+  const canvas = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(1);
+  const [zoom, setZoom] = useState(100);
+
+  useEffect(() => {
+    const watch = new ResizeObserver(([entry]) => setFit(fitScale(entry.contentRect.width))); // 안쪽 여백을 뺀 폭
+    watch.observe(canvas.current!);
+    return () => watch.disconnect();
+  }, []);
+
+  // 크기가 바뀌어도 보던 줄과 가로 가운데가 그대로 있게 스크롤을 맞춘다
+  const zoomTo = (next: number) => {
+    const el = canvas.current!;
+    const top = el.scrollTop / zoom;
+    const middle = (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth;
+    flushSync(() => setZoom(next));
+    el.scrollTop = top * next;
+    el.scrollLeft = middle * el.scrollWidth - el.clientWidth / 2;
+  };
+
+  return { canvas, zoom, scale: paperScale(fit, zoom), zoomTo };
+}
+
 export function DocumentManager({ templates, refresh }: { templates: Template[]; refresh: () => Promise<Template[]> }) {
   const [selectedId, setSelectedId] = useState("");
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [justAdded, setJustAdded] = useState("");
+  const { canvas, zoom, scale, zoomTo } = useZoom();
   const current = templates.find((t) => t.id === selectedId) ?? templates[0];
 
   const addFiles = async (files: File[]) => {
@@ -52,7 +89,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
       <div className="manager-toolbar">
         <div>
           <h1>문서 관리</h1>
-          <p>여기에 등록된 문서 양식만 문서 만들기에서 사용할 수 있어요.</p>
+          <p>워드 양식(.docx)을 모아 두는 곳이에요. 문서 만들기는 준비 중이에요.</p>
         </div>
         <div>
           <Button onClick={() => (current ? setDeleting(true) : report("지울 양식을 고르세요"))} danger>
@@ -82,15 +119,17 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
             <Icon name="folder" size={14} />
             <b>BRIDGEDOCS 양식</b>
           </div>
-          {templates.map((t) => (
-            <button key={t.id} className={current?.id === t.id ? "active" : ""} onClick={() => setSelectedId(t.id)}>
-              <Icon name="file" size={15} />
-              <span>
-                {t.name}
-                {justAdded === t.id && " · 방금 추가"}
-              </span>
-            </button>
-          ))}
+          <div className="explorer-files">
+            {templates.map((t) => (
+              <button key={t.id} className={current?.id === t.id ? "active" : ""} onClick={() => setSelectedId(t.id)}>
+                <Icon name="file" size={15} />
+                <span>
+                  {t.name}
+                  {justAdded === t.id && " · 방금 추가"}
+                </span>
+              </button>
+            ))}
+          </div>
           <div className="explorer-help">
             <Icon name="info" size={14} />
             DOCX 파일의 {"{{빈칸}}"}을 자동으로 찾아요.
@@ -104,10 +143,15 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
             </div>
           </div>
           <div className="editor-breadcrumb">
-            문서 양식 <span>›</span> {current?.name}
+            <p>
+              문서 양식 <span>›</span> {current?.name}
+            </p>
+            <IconButton label="종이 작게" size="sm" variant="ghost" icon={<b>−</b>} isDisabled={zoom <= MIN} onClick={() => zoomTo(clampZoom(zoom - STEP))} />
+            <output aria-label="종이 크기">{zoom}%</output>
+            <IconButton label="종이 크게" size="sm" variant="ghost" icon={<b>+</b>} isDisabled={zoom >= MAX} onClick={() => zoomTo(clampZoom(zoom + STEP))} />
           </div>
-          <div className="template-canvas">
-            <div className="managed-paper">
+          <div className="template-canvas" ref={canvas}>
+            <div className="managed-paper" style={{ zoom: scale }}>
               <div className="doc-watermark">B</div>
               {!current && <p className="managed-copy">[문서 양식 추가]로 워드 양식(.docx)을 넣어 주세요.</p>}
               {current && !current.ok && <p className="managed-copy">이 워드 파일을 읽을 수 없어요.</p>}
@@ -128,7 +172,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
             <div>
               <dt>상태</dt>
               <dd>
-                <Badge type={current?.ok ? "ok" : "warn"}>{current?.ok ? "사용 가능" : "읽을 수 없음"}</Badge>
+                <Badge type={current?.ok ? "ok" : "warn"}>{!current ? "없음" : current.ok ? "사용 가능" : "읽을 수 없음"}</Badge>
               </dd>
             </div>
             <div>
@@ -151,57 +195,27 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
           </div>
         </aside>
       </div>
-      {adding && (
-        <div className="modal-backdrop">
-          <div className="modal small-modal">
-            <div className="modal-title">
-              <div>
-                <h2>문서 양식 추가</h2>
-                <p>추가한 양식은 문서 만들기에서 바로 사용할 수 있어요.</p>
-              </div>
-              <button onClick={() => setAdding(false)}>×</button>
-            </div>
-            <button
-              className="dropzone modal-drop"
-              onClick={async () => addFiles(await pickFiles(".docx"))}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={handleDrop}
-            >
-              <span className="upload-icon">
-                <Icon name="file" />
-              </span>
-              <strong>워드 양식 파일을 끌어다 놓으세요</strong>
-              <small>지원 형식: .docx · 빈칸 표기: {"{{이름}}"}</small>
-            </button>
-            <div className="modal-actions">
-              <Button onClick={() => setAdding(false)}>취소</Button>
-              <Button primary onClick={async () => addFiles(await pickFiles(".docx"))}>
-                파일 선택 및 추가
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-      {deleting && current && (
-        <div className="modal-backdrop">
-          <div className="modal delete-modal">
-            <div className="danger-icon">
-              <Icon name="trash" size={22} />
-            </div>
-            <h2>문서 양식 삭제</h2>
-            <p>
-              <b>‘{current.name}’ 양식을 삭제할까요?</b>
-            </p>
-            <small>삭제하면 문서 만들기에서 더 이상 선택할 수 없어요.</small>
-            <div className="modal-actions">
-              <Button onClick={() => setDeleting(false)}>아니요</Button>
-              <Button danger onClick={deleteTemplate}>
-                삭제
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Dialog isOpen={adding} onOpenChange={setAdding} width={520} padding={4}>
+        <VStack gap={4}>
+          <VStack gap={1}>
+            <Heading level={3}>문서 양식 추가</Heading>
+            <Text color="secondary">문서 만들기가 준비되면 이 양식을 쓸 수 있어요. 빈칸은 {"{{이름}}"}처럼 적어 주세요.</Text>
+          </VStack>
+          <FileInput label="워드 양식 파일" isLabelHidden mode="dropzone" isMultiple accept=".docx" value={null} placeholder="워드 양식(.docx)을 끌어다 놓거나 눌러서 고르세요" onChange={(files) => files && addFiles([files].flat())} />
+          <HStack hAlign="end">
+            <AstryxButton label="닫기" onClick={() => setAdding(false)} />
+          </HStack>
+        </VStack>
+      </Dialog>
+      <AlertDialog
+        isOpen={deleting && !!current}
+        onOpenChange={setDeleting}
+        title={`'${current?.name}' 양식을 지울까요?`}
+        description="되돌릴 수 없어요. 양식 파일이 지워져요."
+        actionLabel="양식 삭제"
+        cancelLabel="취소"
+        onAction={deleteTemplate}
+      />
     </main>
   );
 }

@@ -8,6 +8,7 @@
 
 오류는 화면에 그대로 보여 줄 수 있는 한국어 문구의 ValueError로 알린다.
 """
+import logging
 import threading
 import zipfile
 from pathlib import Path
@@ -19,10 +20,14 @@ offline.ensure_offline()   # torch·transformers·paddle을 불러오기 전에(
 from PySide6.QtCore import QThread, QTimer, Qt  # noqa: E402
 
 import bridgedocs as bd  # noqa: E402
-from DB import storage  # noqa: E402
+from DB import forms, storage  # noqa: E402
 from Fuc.export import export  # noqa: E402
+from Fuc.read_pipeline.read_pipeline import read_blank  # noqa: E402
+from Fuc.redact import redact  # noqa: E402
 from worker import Engine, ReadJob  # noqa: E402
 
+
+log = logging.getLogger(__name__)
 
 class DesktopService:
     def __init__(self, models_dir: Path | None = None, engine=None, process=None):
@@ -44,7 +49,7 @@ class DesktopService:
 
     def labels(self) -> dict:
         """화면에 보일 한국어 이름들(복사본: 바꿔도 엔진에는 영향 없음)."""
-        return {k: dict(v) for k, v in {"status": bd.STATUS_LABEL, "doc_type": bd.DOC_TYPE_LABEL, "field": bd.FIELD_LABEL,
+        return {k: dict(v) for k, v in {"status": bd.STATUS_LABEL,
                                          "route": bd.ROUTE_LABEL, "kind_hint": bd.KIND_HINT}.items()}
 
     def supported_suffixes(self) -> list[str]:
@@ -64,17 +69,15 @@ class DesktopService:
         import os
         return Path(os.environ.get("BD_OUT") or Path.home() / "Documents" / "BridgeDocs 결과")
 
-    def start_read(self, files: list[Path], out_dir: Path, deskew: bool = False, want: list[str] | None = None,
-                   group: bool = True) -> ReadJob:
+    def start_read(self, files: list[Path], out_dir: Path, deskew: bool = False, group: bool = True) -> ReadJob:
         """작업을 만들어 돌려준다. 스레드는 화면의 이벤트 루프로 돌아간 뒤에 시작하므로,
         돌려받은 직후에 신호(progress·doc_done·doc_failed·finished)를 연결하면 하나도 놓치지 않는다.
         읽는 중에 또 부르면 거절하지 않고 대기열 뒤에 붙인다(job.queue_position: 앞에 남은 작업 수).
         지원하지 않거나 없는 파일은 그 파일만 doc_failed(파일 이름, 사유)로 돌려보내고 나머지는 읽는다.
         취소: job.cancel() — 지금 읽는 문서도 바로 멈춘다(끝난 문서의 JSON은 남음).
-        want: 사용자가 고른 칸 이름들(비면 AI가 정함). group=False: 쪽 번호 묶음을 거절 → 이미지마다 따로 읽는다."""
+        group=False: 쪽 번호 묶음을 거절 → 이미지마다 따로 읽는다."""
         ok, rejected = self._check_read(files)
         job = self._make_job(ok, Path(out_dir), deskew)
-        job.want = [w.strip() for w in (want or []) if w.strip()]
         if not group:
             job.groups = [[f] for f in ok]
         job.rejected = [(Path(f).name, r) for f, r in rejected]
@@ -86,6 +89,8 @@ class DesktopService:
         for f in map(Path, files):
             if not f.exists():
                 bad.append((f, "파일이 없음"))
+            elif f.suffix.lower() == ".docx":
+                bad.append((f, bd.DOCX_REJECT))
             elif f.suffix.lower() not in bd.SUPPORTED:
                 bad.append((f, f"지원하지 않는 파일 (지원: {', '.join(bd.SUPPORTED)})"))
             else:
@@ -103,8 +108,8 @@ class DesktopService:
             raise ValueError(st["message"])
         return ok, bad
 
-    def _make_job(self, files: list[Path], out_dir: Path, deskew: bool) -> ReadJob:
-        return ReadJob(files, out_dir, deskew, self.engine, process=self.process)
+    def _make_job(self, files: list[Path], out_dir: Path, deskew: bool, form: str | None = None) -> ReadJob:
+        return ReadJob(files, out_dir, deskew, self.engine, process=self.process, form=form)
 
     def busy(self) -> bool:
         return any(not t.isFinished() for t, _, _ in self._running)
@@ -151,19 +156,38 @@ class DesktopService:
         """사용자가 확정한 새 문서 종류: {종류 이름: [칸 이름]}."""
         return bd.custom_types()
 
-    def save_custom_type(self, name: str, labels: list[str], kinds: dict | None = None) -> dict:
-        """읽기 결과의 new_type이 True인 문서: 사용자가 칸 목록을 고치고 확정하면 저장한다. 다음에 같은 종류는 이 칸들을 읽는다."""
+    def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
+        """새 양식 등록(결정 93). 빈 서식(blank_form)이나 등록 제안(propose_form)의 anchors를 받는다. 늘 시험 기간으로 시작한다."""
         try:
-            return bd.save_custom_type(name, labels, kinds)
+            return forms.register_form(name, fields, anchors, remove)
         except OSError as err:
-            raise ValueError(f"새 문서 종류를 저장할 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
+            raise ValueError(f"양식을 저장할 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
+
+    def blank_form(self, files: list[Path]) -> tuple[list, list[dict]]:
+        """빈 서식 파일 → (쪽 이미지 목록, 인쇄 글자 위치)."""
+        ok, bad = self._check_read(files)
+        if bad:
+            raise ValueError(f"{Path(bad[0][0]).name}: {bad[0][1]}")
+        return read_blank(ok, self.engine.get()[2])
 
     def delete_custom_type(self, name: str) -> dict:
-        """확정해 둔 새 문서 종류를 지운다. 고치려면 save_custom_type을 같은 이름으로 다시 부른다(덮어씀)."""
+        """확정해 둔 새 문서 종류를 지운다. 고치려면 지우고 다시 등록한다."""
         try:
             return bd.delete_custom_type(name)
         except OSError as err:
             raise ValueError(f"새 문서 종류를 지울 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
+
+    unpicked = staticmethod(storage.unpicked)
+    save_unpicked = staticmethod(storage.save_unpicked)
+
+    propose_form = staticmethod(forms.propose_form)
+    form_texts = staticmethod(forms.form_texts)
+
+    @staticmethod
+    def form_list() -> list[dict]:
+        """등록한 양식 목록: 칸 수, 상자 있는 칸 수, 시험 기간에 남은 건수."""
+        return [{"name": n, "fields": len(f["fields"]), "boxed": sum("box" in x for x in f["fields"].values()), "trial_left": f["trial_left"]}
+                for n, f in storage.custom_forms().items()]
 
     @staticmethod
     def save_doc(doc: dict) -> None:
@@ -177,21 +201,49 @@ class DesktopService:
 
     # ── 판별·내보내기 ──
     parse_value = staticmethod(export.parse_value)
+    value_problem = staticmethod(export.value_problem)
+    export_sheets = staticmethod(export.export_sheets)
+    xlsx_bytes = staticmethod(export.xlsx_bytes)
     decide = staticmethod(export.decide)
     decide_all = staticmethod(export.decide_all)
     undo = staticmethod(export.undo)
     review_left = staticmethod(export.review_left)
 
+    def masked_copy(self, files: list[Path], mask: dict) -> tuple[bytes, int, list]:
+        """가린 사본(SPEC-019) → (PDF 내용, 칠한 곳 수, 그 PDF를 그린 쪽 그림). 디스크에 남기지 않는다."""
+        pdf, count = redact.masked_copy(files, mask, self.engine.get()[2])
+        return pdf, count, redact.pdf_images(pdf)
+
     json_folders = staticmethod(export.json_folders)
     read_rows = staticmethod(export.read_rows)
 
     def export(self, docs: list[dict], kinds: list[str], path_stem: Path, append: bool = False, sep: str = "\t",
-               force: bool = False, only: list[str] | None = None) -> list[Path]:
+               force: bool = False, only: list[str] | None = None, mask: dict | None = None, shape: str = "doc") -> list[Path]:
         """kinds: "xlsx"·"csv"·"txt" 중에서. append=True면 같은 이름의 기존 파일 뒤에 이어 붙인다(같은 문서 종류만).
         새 파일로 할지 이어 붙일지는 화면이 저장할 때마다 사용자에게 묻는다. JSON을 고르면 저장된 폴더를 알려 주는 ValueError.
         sep: TXT 구분 기호. force=True: 확인 필요 칸이 남아도 사용자가 승인했으니 내보낸다.
-        only: 이 칸 이름들만 내보낸다(여러 문서를 한 파일로 묶을 때 사용자가 고른 칸)."""
-        return export.export_files(docs, kinds, path_stem, append, sep=sep, force=force, only=only)
+        only: 이 칸 이름들만 내보낸다(여러 문서를 한 파일로 묶을 때 사용자가 고른 칸).
+        mask: 개인정보 가리기 {"rrn","phone","account"}(없으면 주민번호 뒷자리만, FEAT-040).
+        shape: "doc" 문서당 한 줄 · "field" 칸당 한 줄(결정 88)."""
+        out = export.export_files(docs, kinds, path_stem, append, sep=sep, force=force, only=only, mask=mask, shape=shape)
+        self.count_trials(docs)
+        return out
+
+    @staticmethod
+    def count_trials(docs: list[dict]) -> None:
+        """내보낸 문서들을 새 양식 시험 기간(SPEC-020)에 센다. 양식을 만든 문서(new_type)는 세지 않는다."""
+        def fixed(f):
+            return f.get("read_value", f["value"]) != f["value"]
+        for d in sorted(docs, key=lambda d: any(map(fixed, d["fields"]))):      # 고친 문서를 마지막에: 같이 저장한 문서로 줄어들지 않게
+            if d.get("new_type"):
+                continue
+            edits = {f["label"]: max(1, sum(h["before"] != h["after"] for h in f.get("history", [])))
+                     for f in d["fields"] if fixed(f)}
+            done = all(f["status"] in ("confirmed", "edited") for f in d["fields"])     # 자동 확정 칸은 직원이 본 칸이 아니다
+            try:
+                bd.count_trial(d.get("doc_name"), d.get("files", []), edits, done)
+            except (OSError, ValueError) as err:    # 파일은 이미 내보냈다: 세지 못한 것만 남기고 넘어간다
+                log.warning("새 양식 시험 기간을 세지 못함 %s: %s", d.get("doc_name"), err)
 
     @staticmethod
     def field_labels(docs: list[dict]) -> list[str]:

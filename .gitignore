@@ -34,7 +34,6 @@ Fuc/graphify-out/
 
 # GitHub에는 프로그램 기능과 구조도만 올린다 — 아래는 내 PC에만 둔다
 build/
-docs/superpowers/
 Fuc/results/
 역할분담/
 분야별/
@@ -45,5 +44,14 @@ Fuc/results/
 # 웹 화면 빌드(npm install / npm run build로 다시 만듦)
 node_modules/
 dist/
+tests/bench/out/
+tests/bench/run.log
 서식 받음/
 실제 문서/
+
+# 프로그램이 저장소 폴더에 만드는 것: 등록 양식에는 문서에서 온 글자가 남을 수 있다
+새 문서 종류.*
+고른 칸.*
+사무소.db*
+설정.json
+/양식/

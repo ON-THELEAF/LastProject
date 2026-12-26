@@ -1,154 +1,39 @@
-import { useCallback, useEffect, useState, type DragEvent } from "react";
-import { call, DATA_EXT, pickFiles, READ_EXT, report, type Template } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { AppShell } from "@astryxdesign/core/AppShell";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
+import { call, DATA_EXT, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
-import { Builder, ConfirmGenerate, DataPage, GeneratePage, OptionsModal, TemplatePage, useMakeStore } from "./make";
-import { ExportPage, Reader, useReaderStore, Verify } from "./reader";
-import { Icon, type Go, type Screen } from "./ui";
+import { ExportPage } from "./export";
+import { FormList } from "./forms";
+import { Home } from "./home";
+import { Pick } from "./pick";
+import { Reader } from "./read";
+import { Register } from "./register";
+import { useReaderStore } from "./store";
+import type { Screen } from "./ui";
+import { Verify } from "./verify";
 
-function Header({ screen, go }: { screen: Screen; go: Go }) {
-  const section =
-    screen === "home"
-      ? "home"
-      : ["reader", "verify", "export"].includes(screen)
-        ? "reader"
-        : screen === "documents"
-          ? "documents"
-          : "builder";
-  return (
-    <header className="topbar">
-      <button className="brand" onClick={() => go("home")}>
-        <span className="brandmark">B</span>
-        <b>BridgeDocs</b>
-      </button>
-      <nav>
-        <button className={section === "home" ? "active" : ""} onClick={() => go("home")}>
-          홈
-        </button>
-        <button className={section === "reader" ? "active" : ""} onClick={() => go("reader")}>
-          문서 읽기
-        </button>
-        <button className={section === "builder" ? "active" : ""} onClick={() => go("builder")}>
-          문서 만들기
-        </button>
-        <button className={section === "documents" ? "active" : ""} onClick={() => go("documents")}>
-          문서 관리
-        </button>
-      </nav>
-      <div className="offline">
-        <i /> 오프라인
-      </div>
-    </header>
-  );
-}
-
-function Home({ go, route }: { go: Go; route: (files: File[]) => void }) {
-  const handleDrop = (event: DragEvent) => {
-    event.preventDefault();
-    route(Array.from(event.dataTransfer.files));
-  };
-  return (
-    <main className="home">
-      <div className="hero">
-        <p className="eyebrow">✦ 인터넷 없이 내 PC에서 하는 문서 자동화</p>
-        <h1>
-          복잡한 문서 작업을
-          <br />
-          <span>한 곳에서, 더 쉽게.</span>
-        </h1>
-        <p className="hero-copy">
-          문서를 읽고 필요한 값을 확인하거나, 준비한 데이터로 새 문서를 만들어 보세요.
-          <br />
-          파일은 밖으로 보내지 않고 이 PC에서만 처리해요.
-        </p>
-      </div>
-      <button
-        className="dropzone home-drop"
-        onClick={async () => route(await pickFiles(".pdf,.png,.jpg,.jpeg,.docx,.csv,.txt,.xlsx,.json"))}
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={handleDrop}
-      >
-        <span className="upload-icon">
-          <Icon name="upload" size={25} />
-        </span>
-        <strong>파일을 여기에 끌어다 놓으세요</strong>
-        <small>이미지·PDF·워드는 문서 읽기로, CSV·TXT·XLSX는 문서 만들기로 자동 연결해요.</small>
-        <em>두 종류를 섞어 넣으면 ‘파일을 다시 골라 주세요’ 안내 창이 떠요</em>
-        <span className="btn btn-primary">파일 선택</span>
-      </button>
-      <div className="section-head">
-        <span>작업 선택</span>
-        <h2>무엇을 도와드릴까요?</h2>
-      </div>
-      <div className="choice-grid">
-        <button className="choice reader-choice" onClick={() => go("reader")}>
-          <div className="choice-icon">
-            <Icon name="eye" size={24} />
-          </div>
-          <div>
-            <label>DOCUMENT READER</label>
-            <h3>문서 읽기</h3>
-            <p>이미지나 PDF에서 필요한 정보를 읽고, 확인·수정한 뒤 원하는 형식으로 내보내세요.</p>
-            <div className="chips">
-              <span>PNG</span>
-              <span>JPG</span>
-              <span>PDF</span>
-              <span>DOCX</span>
-            </div>
-            <b>
-              문서 읽기 시작 <span>→</span>
-            </b>
-          </div>
-        </button>
-        <button className="choice builder-choice" onClick={() => go("builder")}>
-          <div className="choice-icon">
-            <Icon name="layers" size={24} />
-          </div>
-          <div>
-            <label>DOCUMENT BUILDER</label>
-            <h3>문서 만들기</h3>
-            <p>데이터 파일을 불러와 내용을 확인하고, 내가 넣은 워드 양식으로 문서를 만드세요.</p>
-            <div className="chips">
-              <span>CSV</span>
-              <span>TXT</span>
-              <span>XLSX</span>
-            </div>
-            <b>
-              문서 만들기 시작 <span>→</span>
-            </b>
-          </div>
-        </button>
-      </div>
-      <div className="howto">
-        {[
-          ["01", "파일 넣기", "끌어놓거나 직접 선택"],
-          ["02", "내용 확인 및 수정", "읽은 값을 바로 편집"],
-          ["03", "내보내기", "원하는 형식으로 저장"],
-        ].map((x, i) => (
-          <div key={x[0]}>
-            <span>{x[0]}</span>
-            <Icon name={i === 0 ? "upload" : i === 1 ? "edit" : "download"} />
-            <p>
-              <b>{x[1]}</b>
-              <small>{x[2]}</small>
-            </p>
-            {i < 2 && <i>→</i>}
-          </div>
-        ))}
-      </div>
-      <div className="safe-strip">
-        <span className="brandmark mini">B</span> BridgeDocs · 인터넷 연결 없이 안전하게 사용할 수
-        있어요
-      </div>
-    </main>
-  );
-}
+const READING: Screen[] = ["reader", "pick", "verify", "export"];
+const MENU: [Screen, string][] = [
+  ["home", "홈"],
+  ["reader", "문서 읽기"],
+  ["builder", "문서 만들기"],
+  ["documents", "문서 관리"],
+];
+type ServerStatus = { models_ok: boolean; message: string };
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>("home");
-  const [modal, setModal] = useState<"options" | "confirm" | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
-  const reader = useReaderStore();
-  const make = useMakeStore(templates);
+  const [server, setServer] = useState<ServerStatus | null>(null); // null = 연결 안 됨
+  const store = useReaderStore();
 
   const refreshTemplates = useCallback(async () => {
     const list = await call<Template[]>("list_templates");
@@ -159,47 +44,130 @@ export default function App() {
     refreshTemplates().catch(report);
   }, [refreshTemplates]);
 
-  const go = (s: Screen) => {
-    setScreen(s);
-    setModal(null);
-    window.scrollTo(0, 0);
-  };
+  useEffect(() => {
+    const check = () => call<ServerStatus>("status").then(setServer, () => setServer(null));
+    check();
+    const timer = setInterval(check, 10000);
+    // 놓는 곳 밖에 떨어뜨린 파일을 브라우저가 열어 화면(읽은 문서)이 사라지는 것을 막는다
+    const block = (e: globalThis.DragEvent) => e.preventDefault();
+    window.addEventListener("dragover", block);
+    window.addEventListener("drop", block);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("dragover", block);
+      window.removeEventListener("drop", block);
+    };
+  }, []);
 
-  // 홈에 놓은 파일: 데이터는 문서 만들기로, 문서(이미지·PDF·워드)는 문서 읽기로
+  // 홈에 놓은 파일: 데이터 파일은 문서 만들기, 나머지는 문서 읽기(FEAT-002)
   const route = async (files: File[]) => {
     const data = files.filter((f) => DATA_EXT.test(f.name));
-    const docs = files.filter((f) => READ_EXT.test(f.name));
-    if (data.length && docs.length)
-      return alert(
-        "파일을 다시 골라 주세요\n읽을 문서(PDF·이미지·워드)와 데이터 파일(CSV·TXT·XLSX·JSON)이 섞여 있어요. 한 종류만 골라 다시 넣어 주세요.",
-      );
-    if (docs.length) {
-      await reader.addFiles(docs);
-      go("reader");
-    } else if (data.length) {
-      await make.setData(data);
-      go("data");
-    } else if (files.length) report("지원하지 않는 파일이에요");
+    if (data.length === files.length) return setScreen("builder");
+    if (data.length) return "읽을 문서와 데이터 파일이 섞여 있어요. 한 종류만 골라 다시 넣어 주세요.";
+    await store.addFiles(files);
+    setScreen("reader");
+  };
+
+  // '문서 읽기' 메뉴는 하던 단계로 돌아간다
+  const [step, setStep] = useState<Screen>("reader");
+  const show = (s: Screen) => {
+    dirty.current = false;
+    setScreen(s);
+    if (READING.includes(s)) setStep(s);
+  };
+  // 양식을 그리던 중이면 한 번 묻고 나간다
+  const dirty = useRef(false);
+  const [leaving, setLeaving] = useState<Screen | null>(null);
+  const go = (s: Screen) => (dirty.current ? setLeaving(s) : show(s));
+  // 새로 고침하거나 창을 닫으면 읽은 문서가 화면에서 사라지고 다시 열 수 없다: 먼저 묻는다
+  const hasWork = useRef(false);
+  hasWork.current = store.reading || store.docs.length + store.toPick.length > 0;
+  useEffect(() => {
+    const ask = (e: BeforeUnloadEvent) => (dirty.current || hasWork.current) && e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
+
+  const [source, setSource] = useState<Doc>(); // 등록할 문서(없으면 빈 서식 파일)
+  const [registered, setRegistered] = useState<string[]>([]); // 양식으로 등록한 문서(json_path)
+  const [shelf, setShelf] = useState("forms");
+  const register = (doc?: Doc) => {
+    setSource(doc);
+    go("register");
   };
 
   return (
-    <div className="app-shell">
-      <Header screen={screen} go={go} />
+    <AppShell
+      topNav={
+        <TopNav
+          label="주 메뉴"
+          heading={<Heading level={3}>BridgeDocs</Heading>}
+          startContent={MENU.map(([s, label]) => (
+            <TopNavItem
+              key={s}
+              label={label}
+              isSelected={s === "reader" ? READING.includes(screen) : s === screen || (s === "documents" && screen === "register")}
+              onClick={() => go(s === "reader" && !READING.includes(screen) ? step : s)}
+            />
+          ))}
+          endContent={<Badge variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />}
+        />
+      }
+    >
       {screen === "home" && <Home go={go} route={route} />}
-      {screen === "reader" && <Reader go={go} store={reader} />}
-      {screen === "verify" && <Verify go={go} store={reader} />}
-      {screen === "export" && <ExportPage go={go} store={reader} />}
-      {screen === "documents" && <DocumentManager templates={templates} refresh={refreshTemplates} />}
-      {screen === "builder" && <Builder go={go} store={make} templates={templates} />}
-      {screen === "data" && <DataPage go={go} store={make} openOptions={() => setModal("options")} />}
-      {screen === "template" && <TemplatePage go={go} store={make} templates={templates} />}
-      {screen === "generate" && (
-        <GeneratePage go={go} store={make} openConfirm={() => setModal("confirm")} />
+      {screen === "reader" && <Reader go={go} store={store} blocked={server && !server.models_ok ? server.message : ""} />}
+      {screen === "pick" && <Pick go={go} store={store} />}
+      {screen === "verify" && <Verify go={go} store={store} registered={registered} onRegister={register} />}
+      {screen === "export" && <ExportPage go={go} store={store} />}
+      {screen === "documents" && (
+        <Layout
+          header={
+            <LayoutHeader padding={3}>
+              <SegmentedControl label="양식 종류" value={shelf} onChange={setShelf}>
+                <SegmentedControlItem value="forms" label="읽기 양식" />
+                <SegmentedControlItem value="word" label="워드 양식(문서 만들기)" />
+              </SegmentedControl>
+            </LayoutHeader>
+          }
+          content={
+            <LayoutContent padding={0}>
+              {shelf === "forms" ? <FormList onRegister={() => register()} /> : <DocumentManager templates={templates} refresh={refreshTemplates} />}
+            </LayoutContent>
+          }
+        />
       )}
-      {modal === "options" && (
-        <OptionsModal store={make} close={() => setModal(null)} confirm={() => go("template")} />
+      {screen === "register" && (
+        <Register
+          doc={source}
+          docPages={source && Array.isArray(store.images[source.json_path]) ? (store.images[source.json_path] as PageImage[]) : undefined}
+          onDirty={(d) => (dirty.current = d)}
+          onExit={() => go(source ? "verify" : "documents")}
+          onSaved={() => source && setRegistered((r) => [...r, source.json_path])}
+          onForms={() => {
+            setShelf("forms");
+            go("documents");
+          }}
+        />
       )}
-      {modal === "confirm" && <ConfirmGenerate store={make} close={() => setModal(null)} />}
-    </div>
+      <AlertDialog
+        isOpen={!!leaving}
+        onOpenChange={(open) => !open && setLeaving(null)}
+        title="등록하던 양식을 버릴까요?"
+        description="아직 저장하지 않았어요. 나가면 그린 상자와 칸이 사라져요."
+        actionLabel="버리고 나가기"
+        cancelLabel="계속 등록하기"
+        onAction={() => {
+          show(leaving!);
+          setLeaving(null);
+        }}
+      />
+      {screen === "builder" && (
+        <EmptyState
+          title="문서 만들기는 준비 중이에요"
+          description="데이터로 워드 양식을 채우는 기능은 다음 버전에서 쓸 수 있어요."
+          actions={<Button label="문서 읽기로 가기" variant="primary" onClick={() => go("reader")} />}
+        />
+      )}
+    </AppShell>
   );
 }

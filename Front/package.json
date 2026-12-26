@@ -10,7 +10,9 @@
     "format": "oxfmt"
   },
   "dependencies": {
-    "@fontsource-variable/noto-sans-kr": "^5.3.1",
+    "@astryxdesign/cli": "0.7.17",
+    "@astryxdesign/core": "0.7.17",
+    "@astryxdesign/theme-neutral": "0.7.17",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

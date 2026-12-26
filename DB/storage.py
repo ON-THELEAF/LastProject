@@ -1,9 +1,14 @@
 """저장·불러오기: 새 문서 종류 목록(JSON)·워드 양식 폴더 위치·결과 JSON 다시 저장  (bridgedocs.py에서 나눔)"""
+import hashlib
 import json
+import logging
 import os
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]   # 프로젝트 맨 위
+log = logging.getLogger(__name__)
+_lock = threading.Lock()      # 양식 파일은 읽고 고쳐 쓰므로 한 번에 하나만(여러 직원이 동시에 저장)
 
 
 def custom_path():
@@ -12,7 +17,8 @@ def custom_path():
 
 
 def _custom_raw(strict=False):
-    """파일 그대로 {종류 이름: [{"label", "kind"}] 또는 옛 형식 [칸 이름]}.
+    """파일 그대로 {종류 이름: {"fields": [{"label", "kind", "box"?, "printed"?}], "words": [서식 인쇄 글자]}
+    또는 옛 형식 [{"label", "kind"}]·[칸 이름]}.
     strict=True면 파일이 깨졌을 때 {} 대신 ValueError(저장하다 기존 종류를 지우지 않게)."""
     p = custom_path()
     try:
@@ -21,49 +27,125 @@ def _custom_raw(strict=False):
         if strict:
             raise ValueError(f"{p.name} 파일이 깨져 있어 저장하지 않았어요 — 파일을 고치거나 옮긴 뒤 다시 하세요 ({err})") from err
         return {}
-    return {k: list(v) for k, v in data.items() if isinstance(v, list)} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, list) or (isinstance(v, dict) and isinstance(v.get("fields"), list))}
+
+
+def _entry(v):
+    """저장된 양식 하나 → (칸 목록, 서식 인쇄 글자, 인쇄 글자 위치). 옛 형식(칸 목록만)은 글자 없음."""
+    return (list(v), [], []) if isinstance(v, list) else (list(v["fields"]), list(v.get("words") or []), list(v.get("anchors") or []))
 
 
 def custom_types():
     """사용자 양식 {종류 이름: [칸 이름]} (화면이 쓰는 모양)."""
-    return {k: [f["label"] if isinstance(f, dict) else str(f) for f in v] for k, v in _custom_raw().items()}
+    return {k: [f["label"] if isinstance(f, dict) else str(f) for f in _entry(v)[0]] for k, v in _custom_raw().items()}
 
 
 def custom_forms():
-    """사용자 양식 {종류 이름: 양식}. 칸마다 종류(kind)가 있어 기본 양식과 같은 검사를 받는다."""
-    return {k: custom_form(k, v) for k, v in _custom_raw().items()}
+    """사용자 양식 {종류 이름: 양식}. 칸마다 종류(kind)가 있어 기본 양식과 같은 검사를 받는다.
+    trial_left: 새 양식 시험 기간에 남은 건수(0이면 자동 확정 허용, SPEC-020)."""
+    return {k: {**custom_form(k, *_entry(v)), "trial_left": v.get("trial_left", 0) if isinstance(v, dict) else 0}
+            for k, v in _custom_raw().items()}
 
 
-def save_custom_type(name, labels, kinds=None):
+def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=None, anchors=None, trial=False):
     """새 문서 종류와 사용자가 확정한 칸 이름들을 저장한다(다음에 같은 종류가 오면 이 칸들을 읽음).
-    kinds: 칸 이름 → 칸 종류(date·amount·name 등). 없는 칸은 이름으로 짐작해 함께 저장한다."""
+    kinds: 칸 이름 → 칸 종류(date·amount·name 등). 없는 칸은 이름으로 짐작해 함께 저장한다.
+    boxes: 칸 이름 → 칸 상자(valid_box 모양). 틀린 상자가 있으면 저장하지 않고 어느 칸인지 알린다.
+    words: 빈 서식에 인쇄된 글자(양식 판별용). printed: 칸 이름 → 상자 안 인쇄 글자 목록(값에서 뺀다).
+    anchors: [{"text", "page", "x", "y"}] 빈 서식 인쇄 글자의 가운데(쪽 비율) — 스캔 페이지를 서식 자리에 맞출 때 쓴다.
+    trial: 한 번 읽은 문서로 등록한 양식(SPEC-020) — 처음 TRIAL_DOCS건은 자동 확정하지 않는다."""
     name = (name or "").strip()
-    labels = list(dict.fromkeys(str(x).strip() for x in labels if str(x).strip()))
+    labels = [str(x).strip() for x in labels if str(x).strip()]
     if not name or not labels:
         raise ValueError("문서 종류 이름과 칸을 하나 이상 정하세요")
-    if resolve_type(name):
-        raise ValueError(f"'{name}'은 이미 있는 문서 종류예요")
-    kinds = kinds or {}
-    fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab))} for lab in labels]
-    data = {**_custom_raw(strict=True), name: fields}
-    p = custom_path()
+    squashed = ["".join(x.split()) for x in labels]
+    twice = next((x for x, s in zip(labels, squashed) if squashed.count(s) > 1), None)
+    if twice:       # 띄어쓰기만 달라도 같은 이름(결정 75)
+        raise ValueError(f"'{twice}' 칸이 두 번 있어요 — 후견인 성명처럼 누구의 값인지 구분되는 이름을 쓰세요")
+    bad = next((k for k, b in (boxes or {}).items() if not valid_box(b)), None)
+    if bad:
+        raise ValueError(f"'{bad}' 칸의 상자가 잘못됐어요 — 상자를 다시 그리세요")
+    with _lock:
+        current = _custom_raw(strict=True)
+        if name in current:
+            raise ValueError(f"이미 있는 양식 이름이에요: {name}")
+        kinds = kinds or {}
+        boxes = {k: valid_box(b) for k, b in (boxes or {}).items()}
+        printed = printed or {}
+        fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab)), **({"box": boxes[lab]} if lab in boxes else {}),
+                   **({"printed": list(printed[lab])} if printed.get(lab) else {})} for lab in labels]
+        words = [str(w) for w in words or [] if str(w).strip()]
+        entry = {"fields": fields, "words": words, **({"anchors": list(anchors)} if anchors else {}),
+                 **({"trial_left": TRIAL_DOCS} if trial else {})}
+        _write({**current, name: entry if words or anchors or trial else fields})
+    return custom_types()
+
+
+def _write(data, p=None):
+    p = p or custom_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, p)      # 읽는 쪽이 반쯤 쓴 파일을 보지 않게
-    return custom_types()
+
+
+def count_trial(name, paths, edits, done):
+    """시험 기간 양식(SPEC-020)의 문서를 저장했을 때 센다(결정 92). 다 확인했고(done) 고친 칸이 없는 새 문서면 하나 줄이고(0이면 끝),
+    고친 칸이 있으면 다시 TRIAL_DOCS건부터. paths: 원본 파일들, edits: {고친 칸 이름: 고친 횟수}.
+    한 번 센 문서는 원본 파일의 해시로 알아본다(trial_docs). 그 문서를 나중에 더 고치면 시험 기간이 끝났어도 다시 시작한다.
+    shortcut: 같은 종이를 다시 스캔하면 다른 문서로 센다, 다시 스캔한 것까지 막으려면 읽은 값을 비교한다."""
+    with _lock:
+        data = _custom_raw(strict=True)
+        v = data.get(name)
+        if not isinstance(v, dict) or not (v.get("trial_left") or v.get("trial_docs")):
+            return
+        try:
+            files = [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths]
+        except OSError as err:      # 어느 문서인지 모르면 줄이지 않는다
+            log.warning("원본 파일을 읽지 못해 시험 기간에 세지 않음 %s: %s", name, err)
+            files = []
+        seen = v.get("trial_docs", [])
+        same = [d for d in seen if set(d["files"]) & set(files)]
+        if not same and not v.get("trial_left"):
+            return
+        fixed = any(n > max((d["edits"].get(k, 0) for d in same), default=0) for k, n in edits.items())
+        if not fixed and (same or not done or not files):
+            return
+        left = TRIAL_DOCS if fixed else v["trial_left"] - 1
+        entry = {**{k: x for k, x in v.items() if k != "trial_left"}, "trial_docs": [*seen, {"files": files, "edits": edits}]}
+        _write({**data, name: {**entry, "trial_left": left} if left > 0 else entry})
+
+
+def _picks_path():
+    return custom_path().with_name("고른 칸.json")
+
+
+def unpicked():
+    """양식마다 직원이 뺀 칸 이름 {양식 이름: [칸 이름]}(FEAT-025). 파일이 없거나 깨졌으면 {} = 모두 고른 상태."""
+    try:
+        data = json.loads(_picks_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_unpicked(off):
+    """이번에 고른 양식들의 뺀 칸만 바꿔 저장한다. 등록 양식만 기억한다(칸 이름만, 값은 저장하지 않음)."""
+    with _lock:
+        known = _custom_raw()
+        _write({**unpicked(), **{k: list(v) for k, v in off.items() if k in known}}, _picks_path())
 
 
 def delete_custom_type(name):
     """확정해 둔 새 문서 종류를 지운다(다음부터는 처음 보는 종류로 읽음)."""
-    data = _custom_raw(strict=True)
-    if name not in data:
-        raise ValueError(f"'{name}' 문서 종류가 없어요")
-    del data[name]
-    p = custom_path()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    with _lock:
+        data = _custom_raw(strict=True)
+        if name not in data:
+            raise ValueError(f"'{name}' 문서 종류가 없어요")
+        del data[name]
+        _write(data)
     return custom_types()
 
 
@@ -87,5 +169,4 @@ def save_result(doc):
 
 
 # 함수 안에서만 쓰는 다른 기능의 이름: 맨 아래에서 불러온다(서로 부르는 기능끼리 순환해도 됨)
-from DB.forms import KINDS, custom_form, field_kind, guess_kind  # noqa: E402,F401
-from Fuc.make_doc.make_doc import resolve_type  # noqa: E402,F401
+from DB.forms import KINDS, TRIAL_DOCS, custom_form, field_kind, guess_kind, valid_box  # noqa: E402,F401

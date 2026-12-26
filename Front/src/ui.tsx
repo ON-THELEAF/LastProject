@@ -1,11 +1,13 @@
-import type { ReactNode } from "react";
+import { type ReactNode } from "react";
 
 export type Screen =
   | "home"
   | "reader"
+  | "pick"
   | "verify"
   | "export"
   | "documents"
+  | "register"
   | "builder"
   | "data"
   | "template"

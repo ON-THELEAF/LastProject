@@ -9,7 +9,8 @@ git pull --ff-only || echo [warn] Could not update from GitHub. Running the vers
 for /f %%h in ('git rev-parse HEAD') do set "NEW=%%h"
 if not "%OLD%"=="%NEW%" (
   echo Updated. Installing changes...
-  "%PY%" -m pip install -q -r SERVER\requirements.txt
+  "%PY%" -m pip install -q -r SERVER\requirements-lock.txt
+  "%PY%" -m pip install -q --no-deps nvidia-cudnn-cu12==9.10.2.21
   pushd Front & call npm install --no-audit --no-fund & call npm run build & popd
 )
 if not exist Front\dist\index.html (pushd Front & call npm install --no-audit --no-fund & call npm run build & popd)

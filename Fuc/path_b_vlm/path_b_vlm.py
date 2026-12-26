@@ -24,6 +24,11 @@ def load(name, dtype):
     from transformers import AutoModelForImageTextToText, AutoProcessor
     # 모델 종류(Qwen2.5-VL, Qwen3-VL 등)에 맞는 클래스를 transformers가 고른다
     model = AutoModelForImageTextToText.from_pretrained(name, dtype=getattr(torch, dtype), device_map="auto")
+    if torch.cuda.is_available():
+        # 윈도는 GPU 메모리가 넘치면 오류 없이 PC 메모리를 써서 한 장에 10분 넘게 걸린다(실측). 지금 빈 만큼만 쓰게 해 넘치면 바로 오류가 나게
+        # shortcut: 한도는 모델을 불러올 때 한 번 정한다, 켜 둔 채 다른 프로그램이 GPU를 더 쓰면 느려질 수 있다
+        free, total = torch.cuda.mem_get_info()
+        torch.cuda.set_per_process_memory_fraction(min(1.0, (torch.cuda.memory_reserved() + free) / total))
     return model, AutoProcessor.from_pretrained(name)
 
 
