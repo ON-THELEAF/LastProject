@@ -19,7 +19,6 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { call, READ_EXT, upload, type Doc, type PageImage } from "./api";
 import type { Box } from "./box";
 import { BoxCanvas, type Row } from "./boxes";
-import { useNarrow } from "./ui";
 
 type Anchor = { text: string; page: number; x: number; y: number };
 type Texts = { texts: string[]; printed: Record<string, string[]> };
@@ -79,7 +78,6 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
       setBusy(false);
     }
   };
-  useNarrow();
   useEffect(() => {
     if (!doc) return;
     run(async () => {

@@ -11,13 +11,11 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call } from "./api";
-import { useNarrow } from "./ui";
 
 type Form = { name: string; fields: number; boxed: number; trial_left: number };
 
 // 문서 관리의 읽기 양식: 등록한 양식 목록과 등록·삭제. 고치기는 없다(지우고 다시 등록)
 export function FormList({ onRegister }: { onRegister: () => void }) {
-  useNarrow();
   const [forms, setForms] = useState<Form[] | null>(null);
   const [error, setError] = useState("");
   const [target, setTarget] = useState(""); // 지울 양식

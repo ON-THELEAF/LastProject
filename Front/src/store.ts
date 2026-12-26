@@ -82,7 +82,7 @@ export function useReaderStore() {
       if (old) {
         setRereading((r) => r.filter((p) => p !== old.json_path));
         report(`다시 읽지 못했어요 — ${e.reason}. 앞에서 읽은 결과는 그대로 있어요.`);
-      } else setFailed((f) => [...f, { name: e.name, reason: e.reason }]);
+      } else setFailed((f) => [...f, { name: e.files.length ? e.files.map((p) => p.split(/[\\/]/).pop()).join(", ") : e.name, reason: e.reason }]);
       setWaiting((w) => w.filter((x) => (e.files.length ? !e.files.includes(x.path) : !x.reading || x.name !== e.name)));
     }
     if (e.type === "skipped") {

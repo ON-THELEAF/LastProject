@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { type ReactNode } from "react";
 
 export type Screen =
   | "home"
@@ -14,14 +14,6 @@ export type Screen =
   | "generate";
 
 export type Go = (s: Screen) => void;
-
-// 옛 화면용 최소 너비(legacy.css 1180px)를 이 화면에서는 푼다: 1024에서 오른쪽 단추가 잘리지 않게
-export function useNarrow() {
-  useEffect(() => {
-    document.body.style.minWidth = "0";
-    return () => void (document.body.style.minWidth = "");
-  }, []);
-}
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {

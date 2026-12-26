@@ -9,7 +9,6 @@
   }
   body {
     background: #f7f9fc;
-    min-width: 1180px;
     min-height: 100vh;
   }
   button,
@@ -1919,7 +1918,7 @@ select:focus {
   height: calc(100% - 74px);
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 48px 260px minmax(540px, 1fr) 260px;
+  grid-template-columns: 48px 260px minmax(320px, 1fr) 260px;
   background: #fff;
   border: 1px solid #dfe4eb;
   border-radius: 12px;

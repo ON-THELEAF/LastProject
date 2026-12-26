@@ -1,5 +1,13 @@
 import { useState, type DragEvent } from "react";
-import { call, pickFiles, report, upload, type Template } from "./api";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Button as AstryxButton } from "@astryxdesign/core/Button";
+import { Dialog } from "@astryxdesign/core/Dialog";
+import { FileInput } from "@astryxdesign/core/FileInput";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { call, report, upload, type Template } from "./api";
 import { Badge, Button, Icon } from "./ui";
 
 // 문단 글자에서 빈칸 {{…}}만 파랗게
@@ -128,7 +136,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
             <div>
               <dt>상태</dt>
               <dd>
-                <Badge type={current?.ok ? "ok" : "warn"}>{current?.ok ? "사용 가능" : "읽을 수 없음"}</Badge>
+                <Badge type={current?.ok ? "ok" : "warn"}>{!current ? "없음" : current.ok ? "사용 가능" : "읽을 수 없음"}</Badge>
               </dd>
             </div>
             <div>
@@ -151,57 +159,27 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
           </div>
         </aside>
       </div>
-      {adding && (
-        <div className="modal-backdrop">
-          <div className="modal small-modal">
-            <div className="modal-title">
-              <div>
-                <h2>문서 양식 추가</h2>
-                <p>추가한 양식은 문서 만들기에서 바로 사용할 수 있어요.</p>
-              </div>
-              <button onClick={() => setAdding(false)}>×</button>
-            </div>
-            <button
-              className="dropzone modal-drop"
-              onClick={async () => addFiles(await pickFiles(".docx"))}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={handleDrop}
-            >
-              <span className="upload-icon">
-                <Icon name="file" />
-              </span>
-              <strong>워드 양식 파일을 끌어다 놓으세요</strong>
-              <small>지원 형식: .docx · 빈칸 표기: {"{{이름}}"}</small>
-            </button>
-            <div className="modal-actions">
-              <Button onClick={() => setAdding(false)}>취소</Button>
-              <Button primary onClick={async () => addFiles(await pickFiles(".docx"))}>
-                파일 선택 및 추가
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-      {deleting && current && (
-        <div className="modal-backdrop">
-          <div className="modal delete-modal">
-            <div className="danger-icon">
-              <Icon name="trash" size={22} />
-            </div>
-            <h2>문서 양식 삭제</h2>
-            <p>
-              <b>‘{current.name}’ 양식을 삭제할까요?</b>
-            </p>
-            <small>삭제하면 문서 만들기에서 더 이상 선택할 수 없어요.</small>
-            <div className="modal-actions">
-              <Button onClick={() => setDeleting(false)}>아니요</Button>
-              <Button danger onClick={deleteTemplate}>
-                삭제
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Dialog isOpen={adding} onOpenChange={setAdding} width={520} padding={4}>
+        <VStack gap={4}>
+          <VStack gap={1}>
+            <Heading level={3}>문서 양식 추가</Heading>
+            <Text color="secondary">문서 만들기가 준비되면 이 양식을 쓸 수 있어요. 빈칸은 {"{{이름}}"}처럼 적어 주세요.</Text>
+          </VStack>
+          <FileInput label="워드 양식 파일" isLabelHidden mode="dropzone" isMultiple accept=".docx" value={null} placeholder="워드 양식(.docx)을 끌어다 놓거나 눌러서 고르세요" onChange={(files) => files && addFiles([files].flat())} />
+          <HStack hAlign="end">
+            <AstryxButton label="닫기" onClick={() => setAdding(false)} />
+          </HStack>
+        </VStack>
+      </Dialog>
+      <AlertDialog
+        isOpen={deleting && !!current}
+        onOpenChange={setDeleting}
+        title={`'${current?.name}' 양식을 지울까요?`}
+        description="되돌릴 수 없어요. 양식 파일이 지워져요."
+        actionLabel="양식 삭제"
+        cancelLabel="취소"
+        onAction={deleteTemplate}
+      />
     </main>
   );
 }

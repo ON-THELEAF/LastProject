@@ -15,11 +15,10 @@ import { call, callFile, report, unreadText, type Doc, type Sheet } from "./api"
 import { DEFAULT_MASK, MaskedCopy, MaskOptions, type Mask } from "./mask";
 import { saveFile } from "./saveFile";
 import type { ReaderStore } from "./store";
-import { useNarrow, type Go } from "./ui";
+import type { Go } from "./ui";
 
 // 엑셀 새 파일로 저장(CSV·TXT·이어 붙이기는 다음 단계)
 export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
-  useNarrow();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string; title?: string } | null>(null);

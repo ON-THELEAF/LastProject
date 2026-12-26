@@ -19,6 +19,7 @@ import { call, reasonText, report, reviewCount, STATUS_LABEL, unreadText, type D
 import type { ReaderStore } from "./store";
 import type { Go } from "./ui";
 
+const DOUBLE_CLICK_MS = 500; // 윈도의 두 번 누르기 기본 간격
 const isReview = (f: Field) => f.status === "review";
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
 const src = (img: PageImage) => `data:image/jpeg;base64,${img.src}`;
@@ -78,14 +79,18 @@ function Crop({ f, img }: { f: Field; img?: PageImage }) {
   );
 }
 
-function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided: (f: Field) => void }) {
+function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; tooSoon: () => boolean; onDecided: (f: Field) => void }) {
   const [edit, setEdit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [warn, setWarn] = useState<{ value: string; problem: string } | null>(null); // 형식이 틀린 값: 직원이 문서와 같다고 골라야 확정
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (tooSoon()) card.current?.focus(); // 저절로 넘어온 칸: 키보드로 이어서 확인하게(누른 단추가 사라져 초점을 잃는다)
+  }, []);
   const candidates = isReview(f) ? (f.candidates ?? []).filter((c) => c && c !== f.value) : [];
 
   const decide = async (value: string, asWritten = false) => {
-    if (busy) return;
+    if (busy || tooSoon()) return;
     setBusy(true);
     try {
       const problem = asWritten ? "" : await call<string>("value_problem", { field: f, value });
@@ -109,7 +114,7 @@ function FieldCard({ f, img, onDecided }: { f: Field; img?: PageImage; onDecided
     await decide(r.value);
   };
   return (
-    <Card padding={3} variant={isReview(f) ? "red" : "yellow"}>
+    <Card ref={card} tabIndex={-1} padding={3} variant={isReview(f) ? "red" : "yellow"}>
       <VStack gap={2}>
         <HStack hAlign="between" vAlign="center">
           <Text type="label">{f.label}</Text>
@@ -195,7 +200,7 @@ function FormBar({ doc, onChange }: { doc: Doc; onChange: (form: string) => void
       setForms(names);
     }, report);
   return (
-    <HStack gap={2} vAlign="center">
+    <HStack gap={2} vAlign="center" wrap="wrap">
       <Text weight="semibold">양식: {doc.new_type ? `양식 모름 (${doc.doc_name})` : doc.doc_name}</Text>
       <Text type="supporting">{how}</Text>
       <Button label="양식 바꾸기" size="sm" onClick={open} />
@@ -236,6 +241,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
   const [page, setPage] = useState(() => docs[start]?.fields[firstOf(docs[start])]?.page ?? 1);
   const [show, setShow] = useState(() => (docs[start] && reviewCount(docs[start]) ? "review" : "all"));
   const [leftover, setLeftover] = useState(false); // [전체 확정] 뒤에 직접 볼 칸이 남음
+  const movedAt = useRef(0); // 저절로 다음 칸·문서로 넘어간 때
   const doc = docs[current];
   const images = doc && store.images[doc.json_path];
 
@@ -262,8 +268,11 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
     select(docs[i], firstOf(docs[i]));
     setShow(reviewCount(docs[i]) ? "review" : "all"); // 확인 필요 탭으로 연다
   }
+  // 빠르게 두 번 누르면 두 번째 누름이 방금 바뀐 칸·문서에 닿는다: 보지 않은 값이 확정되지 않게 잠깐 받지 않는다
+  const tooSoon = () => performance.now() - movedAt.current < DOUBLE_CLICK_MS;
   // 다음 확인 필요 칸, 없으면 다음 문서, 그것도 없으면 그대로(SPEC-002)
   const moveOn = (d: Doc, from: number) => {
+    movedAt.current = performance.now();
     const n = nextReview(d.fields, from);
     if (n >= 0) return select(d, n);
     const order = docs.map((_, k) => (current + 1 + k) % docs.length);
@@ -272,6 +281,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
     setShow("all");
   };
   const confirmAll = () =>
+    !tooSoon() &&
     call<Doc>("decide_all", { doc })
       .then((next) => {
         store.setDoc(next);
@@ -349,7 +359,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
       content={
         <LayoutContent padding={3} label="문서 쪽 이미지">
           <VStack gap={2}>
-            <HStack hAlign="between" vAlign="center" className="docbar">
+            <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap" className="docbar">
               <FormBar key={doc.json_path + doc.doc_name} doc={doc} onChange={(form) => store.reread(doc, form)} />
               {doc.pages > 1 && (
                 <HStack gap={1} vAlign="center">
@@ -398,6 +408,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
                           key={`${doc.json_path}|${f.key}`}
                           f={f}
                           img={Array.isArray(images) ? images[(f.page ?? 1) - 1] : undefined}
+                          tooSoon={tooSoon}
                           onDecided={(next) => moveOn(store.setField(doc.json_path, next), i)}
                         />
                       </li>

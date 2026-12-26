@@ -47,12 +47,14 @@ export type MakeDoc = { name: string; values: Record<string, string>; notes?: un
 
 export type Uploaded = { name: string; path: string };
 
-export async function call<T>(name: string, body: object = {}): Promise<T> {
-  const res = await fetch(`/api/${name}`, {
-    method: "POST",
-    headers: { "X-BD": "1", "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+const post = (name: string, headers: Record<string, string>, body: BodyInit) =>
+  fetch(`/api/${name}`, { method: "POST", headers: { "X-BD": "1", ...headers }, body }).catch(() => {
+    throw new Error("서버와 연결되지 않았어요. 프로그램이 켜져 있는지 확인하고 다시 해 보세요");
   });
+const postJson = (name: string, body: object) => post(name, { "Content-Type": "application/json" }, JSON.stringify(body));
+
+export async function call<T>(name: string, body: object = {}): Promise<T> {
+  const res = await postJson(name, body);
   const json = await res.json();
   if ("error" in json) throw new Error(json.error);
   return json.ok as T;
@@ -60,13 +62,7 @@ export async function call<T>(name: string, body: object = {}): Promise<T> {
 
 // 파일 내용을 돌려주는 기능. 오류는 JSON으로 온다
 export async function callFile(name: string, body: object): Promise<Blob> {
-  const res = await fetch(`/api/${name}`, {
-    method: "POST",
-    headers: { "X-BD": "1", "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  }).catch(() => {
-    throw new Error("서버와 연결되지 않아 파일을 받지 못했어요");
-  });
+  const res = await postJson(name, body);
   if (res.headers.get("Content-Type")?.startsWith("application/json")) throw new Error((await res.json()).error);
   if (!res.ok) throw new Error(`서버 오류(${res.status})`);
   return res.blob();
@@ -79,11 +75,7 @@ export async function upload(files: File[]): Promise<Uploaded[]> {
     files.map(async (file, i) => {
       // 이름이 같은 두 번째 파일부터는 폴더를 나눈다: 서로 다른 문서의 _p1, _p2가 한 문서로 섞이지 않게
       const twin = files.slice(0, i).filter((f) => f.name === file.name).length;
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        headers: { "X-BD": "1", "X-Batch": `${batch}x${twin}`, "X-Name": encodeURIComponent(file.name) },
-        body: file,
-      });
+      const res = await post("upload", { "X-Batch": `${batch}x${twin}`, "X-Name": encodeURIComponent(file.name) }, file);
       const json = await res.json();
       if ("error" in json) throw new Error(json.error);
       return { name: file.name, path: json.ok as string };

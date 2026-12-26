@@ -79,8 +79,11 @@ export default function App() {
   const dirty = useRef(false);
   const [leaving, setLeaving] = useState<Screen | null>(null);
   const go = (s: Screen) => (dirty.current ? setLeaving(s) : show(s));
+  // 새로 고침하거나 창을 닫으면 읽은 문서가 화면에서 사라지고 다시 열 수 없다: 먼저 묻는다
+  const hasWork = useRef(false);
+  hasWork.current = store.reading || store.docs.length + store.toPick.length > 0;
   useEffect(() => {
-    const ask = (e: BeforeUnloadEvent) => dirty.current && e.preventDefault();
+    const ask = (e: BeforeUnloadEvent) => (dirty.current || hasWork.current) && e.preventDefault();
     window.addEventListener("beforeunload", ask);
     return () => window.removeEventListener("beforeunload", ask);
   }, []);
