@@ -20,6 +20,7 @@ LOCK_SECONDS = 5 * 60
 SESSION_SECONDS = 8 * 60 * 60
 FAIL_KEEP_SECONDS = 24 * 60 * 60
 MAX_FAIL_ROWS = 10_000      # 한 줄을 밀어내는 데 약 36분 걸려 잠금(5분)을 푸는 지름길이 되지 않는다
+MAX_INPUT = 1000      # NFC로 맞추는 시간이 길이의 제곱으로 늘 수 있어, 더 긴 입력은 맞추기 전에 거절한다
 WRONG = "아이디나 비밀번호가 맞지 않아요. 5번 틀리면 5분 동안 로그인할 수 없어요"
 LOCKED = "5번 틀려서 5분 동안 로그인할 수 없어요"
 VERSION = 1
@@ -66,6 +67,7 @@ def connect(write=False):
     db = sqlite3.connect(f"{db_path().absolute().as_uri()}?mode=rw", uri=True, timeout=10, isolation_level=None)
     try:
         db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA recursive_triggers=ON")      # 꺼져 있으면 REPLACE가 삭제 트리거를 건너뛰고 변경 기록을 바꾼다
         db.execute("BEGIN IMMEDIATE" if write else "PRAGMA query_only=ON")
         yield db
         db.commit()
@@ -87,9 +89,8 @@ def prepare():
         if good:
             with connect(write=True) as db:
                 db.execute("DELETE FROM sessions")
-    except (OSError, sqlite3.Error) as err:
-        why = err.strerror if isinstance(err, OSError) else err
-        raise ValueError(f"{path.name} 파일을 쓸 수 없어요 — 다른 프로그램이 쓰고 있거나 파일이 깨졌는지 확인하세요 ({why})") from err
+    except (OSError, sqlite3.Error, UnicodeDecodeError) as err:      # UnicodeDecodeError: 깨진 글자가 섞인 SQLite 오류 문구
+        raise ValueError(f"{path.name} 파일을 쓸 수 없어요 — 다른 프로그램이 쓰고 있거나 파일이 깨졌는지 확인하세요") from err
     if not good:
         raise ValueError(f"{path.name} 파일이 깨졌거나 이 프로그램에 맞지 않아요 — 백업해 둔 파일로 바꾼 뒤 다시 켜세요")
 
@@ -97,10 +98,11 @@ def prepare():
 def _create(path):
     """옆에서 다 만든 뒤 이름을 바꾼다(도중에 꺼져도 반쪽짜리 파일이 남지 않게)."""
     journal = path.with_name(path.name + "-journal")
-    if journal.exists():      # SQLite가 이 기록을 새 파일에 되돌려 써서 망가뜨린다
+    # SQLite가 이 기록을 새 파일에 되돌려 써서 망가뜨린다. 그사이 다른 창이 만든 파일의 기록이면 괜찮다
+    if journal.exists() and not path.exists():
         raise ValueError(f"{path.name} 파일은 없고 {journal.name} 파일만 있어요 — {path.name} 파일을 제자리에 돌려놓은 뒤 다시 켜세요")
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".new")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.new")      # 동시에 켠 다른 창과 섞이지 않게
     tmp.unlink(missing_ok=True)
     db = sqlite3.connect(tmp)
     try:
@@ -125,7 +127,7 @@ def _is_good(db):
 
 
 def _login_id(value):
-    if isinstance(value, str):
+    if isinstance(value, str) and len(value) <= MAX_INPUT:
         value = unicodedata.normalize("NFC", unicodedata.normalize("NFC", value.strip()).lower())
         if re.fullmatch(r"[\w.-]{1,32}", value):
             return value
@@ -150,7 +152,7 @@ def _role(value):
 
 
 def _password(value):
-    value = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    value = unicodedata.normalize("NFC", value) if isinstance(value, str) and len(value) <= MAX_INPUT else ""
     if not 8 <= len(value) <= 128 or _has(value, "Cs"):      # Cs: 글자로 저장할 수 없는 반쪽 문자
         raise ValueError("비밀번호는 8~128자로 쓰세요")
     return value.encode("utf-8")

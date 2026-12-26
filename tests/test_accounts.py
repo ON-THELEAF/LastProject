@@ -1,6 +1,9 @@
 """계정·세션 저장(FEAT-035). 비밀번호는 모두 지어낸 것이고 DB는 tmp_path에만 만든다."""
 import hashlib
+import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -95,6 +98,19 @@ def test_all_tables_exist_and_audit_cannot_change(db):
         sql(db, "DELETE FROM audit")
 
 
+def test_audit_cannot_be_replaced_either(db):
+    with accounts.connect(write=True) as con:
+        con.execute("INSERT INTO audit (at, login_id, name, kind, action, target) VALUES ('a','b','c','d','e','f')")
+    before = sql(db, "SELECT * FROM audit")
+    for query in ("REPLACE INTO audit (id, at, login_id, name, kind, action, target) VALUES (1,'a','b','바꿈','d','e','f')",
+                  "UPDATE audit SET name = '바꿈'", "DELETE FROM audit"):
+        with pytest.raises(sqlite3.IntegrityError, match="변경 기록은"), accounts.connect(write=True) as con:
+            con.execute(query)
+    assert sql(db, "SELECT * FROM audit") == before
+    assert wrong(2, "kim") == [WRONG] * 2           # login_fails의 REPLACE는 그대로 된다
+    assert sql(db, "SELECT login_id, fails FROM login_fails") == [("kim", 2)]
+
+
 def test_reading_does_not_wait_for_a_writer(boss, db):
     token = accounts.login("boss", PW)
     con = sqlite3.connect(db, isolation_level=None)
@@ -140,7 +156,9 @@ def test_folder_name_with_url_characters(place, monkeypatch):
 
 
 def test_half_made_file_is_made_again(place, monkeypatch):
-    place.with_name("사무소.db.new").write_bytes("만들다 꺼짐".encode())
+    mine, others = (place.with_name(f"사무소.db.{n}.new") for n in (os.getpid(), "다른 창"))
+    mine.write_bytes("만들다 꺼짐".encode())
+    others.write_bytes("만드는 중".encode())            # 지금 만들고 있는 다른 창의 것일 수 있어 건드리지 않는다
     with monkeypatch.context() as m:
         def die(*a):
             raise OSError(5, "꺼짐")
@@ -148,7 +166,8 @@ def test_half_made_file_is_made_again(place, monkeypatch):
         assert str(place.parent) not in error(accounts.prepare)
         assert not place.exists()
     accounts.prepare()
-    assert [p.name for p in place.parent.iterdir()] == ["사무소.db"] and not accounts.has_accounts()
+    assert {p.name for p in place.parent.iterdir()} == {"사무소.db", others.name} and not accounts.has_accounts()
+    assert others.read_bytes() == "만드는 중".encode()
 
 
 def test_file_made_meanwhile_is_not_overwritten(boss, db, monkeypatch):
@@ -159,7 +178,46 @@ def test_file_made_meanwhile_is_not_overwritten(boss, db, monkeypatch):
     monkeypatch.setattr(accounts.os, "rename", lambda a, b: (db.write_bytes(made), real(a, b)))
     accounts.prepare()
     assert accounts.list_accounts() == [boss]
-    assert not db.with_name("사무소.db.new").exists()
+    assert [p.name for p in db.parent.iterdir()] == ["사무소.db"]
+
+
+def test_programs_started_together_share_one_file(tmp_path):
+    """처음 켜는 프로그램 3개가 동시에 만들어도 모두 켜진다."""
+    code = ("import os, sys\nfrom DB import accounts\nprint('ready', flush=True)\n"
+            "for line in sys.stdin:\n    os.environ['BD_CUSTOM'] = line.strip()\n"
+            "    try:\n        accounts.prepare()\n        print('ok', flush=True)\n"
+            "    except Exception as err:\n        print(repr(err), flush=True)\n")
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    programs = [subprocess.Popen([sys.executable, "-X", "utf8", "-c", code], env=env, encoding="utf-8",
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE) for _ in range(3)]
+    try:
+        assert [p.stdout.readline() for p in programs] == ["ready\n"] * 3
+        for i in range(10):
+            for p in programs:
+                p.stdin.write(f"{tmp_path / str(i) / 'x.json'}\n")
+                p.stdin.flush()
+            assert [p.stdout.readline() for p in programs] == ["ok\n"] * 3
+            assert [f.name for f in (tmp_path / str(i)).iterdir()] == ["사무소.db"]
+    finally:
+        for p in programs:
+            p.communicate()
+
+
+def test_journal_of_a_program_that_just_made_the_file(boss, db, monkeypatch):
+    """파일이 없다고 본 바로 뒤에 다른 창이 만들고 저장 중이면, 남은 기록으로 잘못 보지 않는다."""
+    made, real, seen = db.read_bytes(), Path.exists, []
+    db.unlink()
+
+    def exists(p):
+        if p == db and not seen:
+            seen.append(p)
+            db.write_bytes(made)
+            db.with_name("사무소.db-journal").write_bytes(b"")
+            return False
+        return real(p)
+    monkeypatch.setattr(Path, "exists", exists)
+    accounts.prepare()
+    assert accounts.list_accounts() == [boss]
 
 
 def test_leftover_journal_is_not_mixed_into_a_new_file(place):
@@ -173,6 +231,26 @@ def test_prepare_again_keeps_accounts_and_ends_sessions(boss):
     token = accounts.login("boss", PW)
     accounts.prepare()
     assert accounts.list_accounts() == [boss] and accounts.session(token) is None
+
+
+def test_message_has_no_english(place):
+    place.write_bytes("깨짐".encode())
+    with pytest.raises(ValueError) as e:
+        accounts.prepare()
+    assert not any(c.isascii() and c.isalpha() for c in str(e.value).replace("사무소.db", ""))
+    assert isinstance(e.value.__cause__, sqlite3.Error)
+
+
+def test_damaged_first_page_stops(place):
+    """첫 쪽의 어느 글자가 깨져도 파이썬 오류가 그대로 나오지 않는다."""
+    accounts.prepare()
+    data = place.read_bytes()
+    for i in [*range(100, 200, 7), *range(3900, 4096, 3), 3934]:
+        place.write_bytes(data[:i] + b"\xff" + data[i + 1:])
+        try:
+            accounts.prepare()
+        except ValueError as err:
+            assert type(err) is ValueError and "사무소.db" in str(err), i
 
 
 def refused(path):
@@ -241,6 +319,27 @@ def test_short_password_is_refused(boss):
         assert error(accounts.login, f"nobody{i}", bad) == WRONG
     accounts.add_account("eight", "김직원", "staff", "12345678")
     accounts.add_account("long", "김직원", "staff", unicodedata.normalize("NFD", "가" * 128))
+
+
+def test_very_long_input_is_refused_before_normalizing(boss, db, scrypts, monkeypatch):
+    """섞인 결합 문자를 NFC로 맞추는 시간은 길이의 제곱으로 늘고, 그동안 다른 스레드도 멈춘다."""
+    huge = "a" + "\u0301\u0316" * 50_000
+    real, lengths = unicodedata.normalize, []
+
+    def normalize(form, text):
+        lengths.append(len(text))
+        return real(form, text[:1000])          # 옛 코드에서도 시험이 느려지지 않게
+    monkeypatch.setattr(unicodedata, "normalize", normalize)
+    short_id, short_pw = error(accounts.add_account, "", "이름", "staff", PW), error(accounts.reset_password, boss.id, "")
+    assert error(accounts.add_account, huge, "이름", "staff", PW) == short_id
+    assert error(accounts.reset_password, boss.id, huge) == short_pw
+    for who in ("boss", "nobody"):
+        scrypts.clear()
+        assert [error(accounts.login, who, huge) for _ in range(6)] == [WRONG] * 5 + [LOCKED] and len(scrypts) == 5
+    scrypts.clear()
+    assert error(accounts.login, huge, PW) == WRONG and len(scrypts) == 1
+    assert sorted(sql(db, "SELECT login_id, fails FROM login_fails")) == [("boss", 5), ("nobody", 5)]
+    assert max(lengths) <= 1000
 
 
 def test_password_spelling(boss):
