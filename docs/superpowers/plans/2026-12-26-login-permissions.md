@@ -111,7 +111,7 @@ CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 
 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, '변경 기록은 지울 수 없어요'); END;
 ```
 
-- 연결은 부를 때마다 열고 닫는다(`timeout=10`, `PRAGMA foreign_keys=ON`). 요청마다 스레드가 달라서다.
+- 연결은 부를 때마다 열고 닫는다(`timeout=10`, `PRAGMA foreign_keys=ON`, `PRAGMA recursive_triggers=ON`). 마지막 것이 없으면 `REPLACE`가 삭제 트리거를 건너뛰어 변경 기록을 바꿀 수 있다. DB는 `accounts.connect`로만 연다. 표 4개와 트리거는 작업 2에서 모두 만들었다. 요청마다 스레드가 달라서다.
 - `PRAGMA user_version = 1`. 다른 숫자면 켜지 않고 알린다.
 - 한계: 트리거는 프로그램 안의 실수와 공격을 막을 뿐이다. 서버 PC에서 파일을 직접 여는 사람은 막지 못한다.
 
@@ -249,7 +249,7 @@ def session(token, now=time.time) -> Account | None
 def logout(token) -> None
 ```
 
-- [ ] 실패 테스트(각각 하나씩, 값은 가짜):
+- [x] 실패 테스트(각각 하나씩, 값은 가짜):
 
 ```python
 def test_password_is_not_stored(db):                      # DB 파일 바이트에 비밀번호와 토큰이 없다
@@ -265,8 +265,8 @@ def test_first_admin_only_once(db):                       # first=True 두 개�
 def test_broken_file_stops_instead_of_starting_over(db):  # 파일에 b"깨짐" → prepare()가 ValueError, 파일은 그대로
 ```
 
-- [ ] 구현: 아이디는 앞뒤 공백을 떼고 NFC·소문자로 맞춘다(1~32자, 글자·숫자·`.`·`_`·`-`). 비밀번호는 8~128자. 토큰은 `secrets.token_urlsafe(32)`, 견주기는 `hmac.compare_digest`. 로그인은 모듈의 잠금 하나로 한 번에 하나씩 처리한다(동시에 보내도 정확히 5번). 하루 지난 `login_fails`는 로그인할 때 지운다.
-- [ ] 끝: 위 테스트 통과. 프로그램은 아직 이 파일을 쓰지 않으므로 동작이 그대로다. 커밋 `feat: 계정·세션 저장(FEAT-035)`.
+- [x] 구현: 아이디는 앞뒤 공백을 떼고 NFC·소문자로 맞춘다(1~32자, 글자·숫자·`.`·`_`·`-`). 비밀번호는 8~128자. 토큰은 `secrets.token_urlsafe(32)`, 견주기는 `hmac.compare_digest`. 로그인은 모듈의 잠금 하나로 한 번에 하나씩 처리한다(동시에 보내도 정확히 5번). 하루 지난 `login_fails`는 로그인할 때 지운다.
+- [x] 끝: 위 테스트 통과. 프로그램은 아직 이 파일을 쓰지 않으므로 동작이 그대로다. 커밋 `feat: 계정·세션 저장(FEAT-035)`.
 
 ### 작업 3: 부를 수 있는 기능 표와 부른 사람
 
