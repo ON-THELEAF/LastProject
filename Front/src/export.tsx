@@ -11,7 +11,7 @@ import { Table, pixel, proportional } from "@astryxdesign/core/Table";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, callFile, report, unreadText, type Doc, type Sheet } from "./api";
+import { call, callFile, report, unreadText, withoutAnchors, type Doc, type Sheet } from "./api";
 import { DEFAULT_MASK, MaskedCopy, MaskOptions, type Mask } from "./mask";
 import { saveFile } from "./saveFile";
 import type { ReaderStore } from "./store";
@@ -38,7 +38,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
   useEffect(() => {
     let stop = false; // 문서가 또 바뀌면 늦게 온 앞의 답은 버린다
     setResult((r) => (r?.ok ? r : null));
-    call<Sheet[]>("export_sheets", { docs, shape, mask }).then(
+    call<Sheet[]>("export_sheets", { docs: withoutAnchors(docs), shape, mask }).then(
       (sheets) => !stop && setTable({ docs, shape, mask, sheets }),
       (err) => !stop && setResult({ ok: false, title: "표를 불러오지 못했어요", text: String(err.message ?? err) }),
     );
@@ -58,14 +58,14 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     setBusy(true);
     setResult(null);
     try {
-      const file = await callFile("export_file", { docs, shape, mask, force: left > 0, seen: sheets });
+      const file = await callFile("export_file", { docs: withoutAnchors(docs), shape, mask, force: left > 0, seen: sheets });
       const saved = await saveFile(file, "추출 결과.xlsx", () => {
         const now = store.current.current;
         if (now.docs !== docs || isRereading(now.rereading)) throw new Error("저장하는 동안 문서가 바뀌어 저장하지 않았어요. 표를 다시 확인하세요");
       });
       if (!saved) return;
       setResult(saved.downloaded ? { ok: true, title: "다운로드를 시작했어요", text: `${saved.name} — 다운로드 폴더를 확인하세요` } : { ok: true, text: saved.name });
-      await call("exported", { docs }).catch(report); // 시험 기간은 저장이 끝난 뒤에 센다
+      await call("exported", { docs: withoutAnchors(docs) }).catch(report); // 시험 기간은 저장이 끝난 뒤에 센다
     } catch (err) {
       if (!here.current) report(err); // 저장하는 동안 다른 화면으로 옮겼다
       setResult({ ok: false, text: err instanceof Error ? err.message : String(err) });

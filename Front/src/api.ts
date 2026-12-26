@@ -51,7 +51,16 @@ const post = (name: string, headers: Record<string, string>, body: BodyInit) =>
   fetch(`/api/${name}`, { method: "POST", headers: { "X-BD": "1", ...headers }, body }).catch(() => {
     throw new Error("서버와 연결되지 않았어요. 프로그램이 켜져 있는지 확인하고 다시 해 보세요");
   });
-const postJson = (name: string, body: object) => post(name, { "Content-Type": "application/json" }, JSON.stringify(body));
+// 서버(web_app.py MAX_JSON)와 같은 한도. upload의 MAX_UPLOAD처럼 보내기 전에 본다
+export const MAX_JSON = 20 * 2 ** 20;
+const postJson = async (name: string, body: object) => {
+  const json = JSON.stringify(body);
+  if (new Blob([json]).size > MAX_JSON) throw new Error(`한 번에 보내는 내용이 너무 커요(${MAX_JSON / 2 ** 20}MB까지) — 문서를 나눠서 해 주세요`);
+  return post(name, { "Content-Type": "application/json" }, json);
+};
+
+// 내보내기(export_sheets·export_file·exported)는 쪽 글자 위치를 쓰지 않는다. 몸통의 대부분이라 빼고 보낸다
+export const withoutAnchors = (docs: Doc[]) => docs.map(({ page_anchors, ...doc }: Doc & { page_anchors?: unknown }) => doc);
 
 export async function call<T>(name: string, body: object = {}): Promise<T> {
   const res = await postJson(name, body);

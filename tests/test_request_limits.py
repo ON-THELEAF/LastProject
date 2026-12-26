@@ -1,7 +1,9 @@
 """요청 크기 제한: 몸통을 읽기 전에 크기를 보고, 거절할 때는 한도 안의 몸통만 버린다."""
 import http.client
 import json
+import os
 import socket
+import struct
 import time
 
 import pytest
@@ -63,6 +65,54 @@ def test_exact_limit_passes_and_one_more_byte_does_not(site):
 def test_chunked_request_is_411(site, length):
     status, body = raw(site, "status", length, **{"Transfer-Encoding": "chunked"})
     assert status == 411 and body["error"]
+
+
+def test_json_limit_is_20mb():
+    assert MAX_JSON == 20 * 2**20
+
+
+def test_the_limit_for_a_name_also_bounds_the_draining(site, monkeypatch):
+    """이름마다의 한도는 한 곳: 뒤에 login 한도를 줄이면 거절할 때 읽어 버리는 양도 같이 준다."""
+    monkeypatch.setattr(web_app.Handler, "_limit", lambda self, name: 4, raising=False)
+    assert raw(site, "status", 5)[0] == 413
+    assert raw(site, "status", 5, **{"X-BD": "0"})[0] == 403      # 몸통 없이도 답이 온다 = 읽지 않음
+
+
+# ── 덜 온 몸통·끊긴 연결 ──
+def head(name, length, **headers):
+    lines = [f"POST /api/{name} HTTP/1.1", "Host: 127.0.0.1", f"Content-Length: {length}",
+             *(f"{k}: {v}" for k, v in {"X-BD": "1", **headers}.items())]
+    return "\r\n".join(lines).encode() + b"\r\n\r\n"
+
+
+@pytest.mark.parametrize("name", ["upload", "status"])
+def test_short_body_is_not_processed(site, monkeypatch, name):
+    called = []
+    monkeypatch.setattr(site.api, "save_upload", lambda *a: called.append(a), raising=False)
+    monkeypatch.setattr(site.api, "status", lambda: called.append(name), raising=False)
+    with socket.create_connection(("127.0.0.1", site.port), timeout=10) as s:
+        s.sendall(head(name, 1000) + b"{}".ljust(500))
+        s.shutdown(socket.SHUT_WR)
+        assert s.recv(100) == b""
+    assert not called
+
+
+@pytest.mark.parametrize("name", ["upload", "nope"])      # 몸통 읽기, 버리기
+def test_reset_while_reading_the_body_ends_quietly(site, capfd, name):
+    s = socket.create_connection(("127.0.0.1", site.port), timeout=10)
+    s.sendall(head(name, 100_000) + b"x" * 100)
+    time.sleep(0.3)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH" if os.name == "nt" else "ii", 1, 0))
+    s.close()      # RST
+    time.sleep(0.5)
+    assert capfd.readouterr().err == ""
+
+
+def test_connection_error_inside_a_feature_is_still_reported(site, monkeypatch):
+    def boom():
+        raise ConnectionResetError("기능 안의 오류")
+    monkeypatch.setattr(site.api, "status", boom, raising=False)
+    assert raw(site, "status", 2, b"{}") == (200, {"error": "처리 중 오류: 기능 안의 오류"})
 
 
 # ── 소켓 제한 시간 ──
