@@ -90,15 +90,17 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
             <Icon name="folder" size={14} />
             <b>BRIDGEDOCS 양식</b>
           </div>
-          {templates.map((t) => (
-            <button key={t.id} className={current?.id === t.id ? "active" : ""} onClick={() => setSelectedId(t.id)}>
-              <Icon name="file" size={15} />
-              <span>
-                {t.name}
-                {justAdded === t.id && " · 방금 추가"}
-              </span>
-            </button>
-          ))}
+          <div className="explorer-files">
+            {templates.map((t) => (
+              <button key={t.id} className={current?.id === t.id ? "active" : ""} onClick={() => setSelectedId(t.id)}>
+                <Icon name="file" size={15} />
+                <span>
+                  {t.name}
+                  {justAdded === t.id && " · 방금 추가"}
+                </span>
+              </button>
+            ))}
+          </div>
           <div className="explorer-help">
             <Icon name="info" size={14} />
             DOCX 파일의 {"{{빈칸}}"}을 자동으로 찾아요.

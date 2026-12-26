@@ -1887,14 +1887,17 @@ select:focus {
 
 /* document manager */
 .document-manager {
-  height: calc(100vh - 64px);
-  min-height: 720px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   background: #eef1f5;
   padding: 16px 20px 20px;
 }
 .manager-toolbar {
+  width: 100%;
   max-width: 1560px;
   height: 62px;
+  flex-shrink: 0;
   margin: 0 auto 12px;
   display: flex;
   align-items: center;
@@ -1914,10 +1917,13 @@ select:focus {
   gap: 7px;
 }
 .manager-shell {
+  width: 100%;
   max-width: 1560px;
-  height: calc(100% - 74px);
+  flex: 1;
+  min-height: 0;
   margin: 0 auto;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: 48px 260px minmax(320px, 1fr) 260px;
   background: #fff;
   border: 1px solid #dfe4eb;
@@ -1953,7 +1959,13 @@ select:focus {
   background: #f8fafc;
   border-right: 1px solid #dfe4eb;
   padding: 11px 7px;
-  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.explorer-files {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 .explorer-title {
   display: flex;
@@ -1972,7 +1984,7 @@ select:focus {
   padding: 6px 5px;
   font-size: 9px;
 }
-.template-explorer > button {
+.explorer-files > button {
   width: 100%;
   min-height: 32px;
   display: flex;
@@ -1984,27 +1996,24 @@ select:focus {
   text-align: left;
   border-radius: 5px;
 }
-.template-explorer > button svg {
+.explorer-files > button svg {
   color: #356de8;
   flex: 0 0 auto;
 }
-.template-explorer > button span {
+.explorer-files > button span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.template-explorer > button:hover {
+.explorer-files > button:hover {
   background: #eef3fb;
 }
-.template-explorer > button.active {
+.explorer-files > button.active {
   color: #172033;
   background: #dce8ff;
 }
 .explorer-help {
-  position: absolute;
-  bottom: 12px;
-  left: 11px;
-  right: 11px;
+  margin: 8px 4px 1px;
   display: flex;
   gap: 7px;
   padding: 9px;
@@ -2060,6 +2069,7 @@ select:focus {
   padding: 24px;
   display: flex;
   justify-content: center;
+  align-items: flex-start;
 }
 .managed-paper {
   width: 520px;
