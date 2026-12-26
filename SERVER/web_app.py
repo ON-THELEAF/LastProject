@@ -26,6 +26,11 @@ EDGE_PATHS = [
 ]
 
 
+# Edge가 계정 동기화로 가져온 확장 프로그램이 문서 화면의 글자를 읽거나, Edge가 바깥으로 연결하지 못하게(결정 97)
+PRIVATE_FLAGS = ["--disable-extensions", "--disable-sync", "--disable-features=MediaRouter",
+                 "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"]
+
+
 def find_browser():
     for p in EDGE_PATHS:
         if os.path.exists(p):
@@ -101,7 +106,7 @@ def main():
     # 따로 쓰는 프로필이라야 창을 닫을 때까지 기다린다(이미 열린 Edge에 붙지 않음)
     profile = Path(os.environ.get("LOCALAPPDATA", ROOT)) / "BridgeDocs" / "edge-profile"
     subprocess.run([browser, f"--app={url}", f"--user-data-dir={profile}",
-                    "--no-first-run", "--start-maximized"])
+                    "--no-first-run", "--start-maximized", *PRIVATE_FLAGS])
     api.cancel_all()      # 창을 닫으면 읽던 작업을 멈춘다
     server.shutdown()
     from web_api import UPLOADS

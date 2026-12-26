@@ -147,8 +147,11 @@ def test_uploads_are_removed_when_the_program_ends(tmp_path, monkeypatch):
     monkeypatch.setattr(web_app, "find_browser", lambda: "x")
     monkeypatch.setattr(web_app, "DIST", tmp_path)
     (tmp_path / "index.html").write_text("x")
-    monkeypatch.setattr(web_app.subprocess, "run", lambda *a, **k: None)
+    ran = []
+    monkeypatch.setattr(web_app.subprocess, "run", lambda cmd, **k: ran.append(cmd))
     web_app.main()
+    assert "--disable-extensions" in ran[0] and "--disable-sync" in ran[0]       # 확장 프로그램이 문서 화면을 읽지 못하게(결정 97)
+    assert any(c.startswith("--host-resolver-rules=MAP * ~NOTFOUND") for c in ran[0])
     assert not up.exists()
 
 
