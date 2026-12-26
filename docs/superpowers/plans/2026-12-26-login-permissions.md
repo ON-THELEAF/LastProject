@@ -202,7 +202,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 
 
 **Interfaces:** Produces `MAX_UPLOAD = 50 * 2**20`, `MAX_JSON = 20 * 2**20`, `Handler._length(name: str) -> int | None`(잘못되면 직접 응답하고 `None`), `Handler._refuse(body: dict, code: int) -> None`(몸통을 버리고 거절).
 
-- [ ] 실패 테스트. 몸통은 보내지 않고 머리글만 보낸다. `raw(site, name, length)`는 응답 번호와 JSON을 돌려주는 이 파일의 도우미다.
+- [x] 실패 테스트. 몸통은 보내지 않고 머리글만 보낸다. `raw(site, name, length)`는 응답 번호와 JSON을 돌려주는 이 파일의 도우미다.
 
 ```python
 @pytest.mark.parametrize("name,length,code", [
@@ -213,8 +213,8 @@ def test_bad_sizes_are_refused_before_reading(site, name, length, code):
     assert status == code and body["error"]
 ```
 
-- [ ] 구현: 크기는 몸통을 읽기 전에 본다. 413 문구는 "파일이 너무 커요(50MB까지 넣을 수 있어요)". `Handler.timeout = 60`으로 보내다 멈춘 연결을 끊는다. 화면도 `file.size`를 먼저 봐서 큰 파일은 보내지 않고 같은 문구를 보인다(몸통을 읽지 않고 끊으면 브라우저는 "연결되지 않았어요"로 보기 때문이다).
-- [ ] 거절할 때 몸통 버리기. 몸통을 읽지 않고 거절하면 Edge가 응답을 받지 못한다(2026-12-26 재현: 몸통 100KB까지는 20번 모두 401을 받고, 1MB와 20MB는 20번 모두 연결 오류. 64KB씩 읽어 버린 뒤 응답하면 모두 401을 받음). 그래서 `_refuse`는 한도 안의 몸통을 64KB씩 읽어 버리고(메모리에 쌓지 않음) 응답한다. 한도를 넘거나 길이가 잘못된 요청은 읽지 않고 끊는다. 지금의 403·404와 작업 3·6의 401·403·404가 모두 이것을 쓴다.
+- [x] 구현: 크기는 몸통을 읽기 전에 본다. 413 문구는 "파일이 너무 커요(50MB까지 넣을 수 있어요)". `Handler.timeout = 60`으로 보내다 멈춘 연결을 끊는다. 화면도 `file.size`를 먼저 봐서 큰 파일은 보내지 않고 같은 문구를 보인다(몸통을 읽지 않고 끊으면 브라우저는 "연결되지 않았어요"로 보기 때문이다).
+- [x] 거절할 때 몸통 버리기. 몸통을 읽지 않고 거절하면 Edge가 응답을 받지 못한다(2026-12-26 재현: 몸통 100KB까지는 20번 모두 401을 받고, 1MB와 20MB는 20번 모두 연결 오류. 64KB씩 읽어 버린 뒤 응답하면 모두 401을 받음). 그래서 `_refuse`는 한도 안의 몸통을 64KB씩 읽어 버리고(메모리에 쌓지 않음) 응답한다. 한도를 넘거나 길이가 잘못된 요청은 읽지 않고 끊는다. 지금의 403·404와 작업 3·6의 401·403·404가 모두 이것을 쓴다.
 
 ```python
 def test_refused_request_reads_the_body_first(site):      # 없는 기능에 5MB를 보내도 404와 이유를 받는다
@@ -222,7 +222,7 @@ def test_exact_limit_passes_and_one_more_byte_does_not(site):
 def test_chunked_request_is_411(site):
 ```
 
-- [ ] 끝: 50MB PDF는 올라가고 그보다 크면 한국어 이유가 보인다. 커밋 `fix: 요청 크기를 읽기 전에 확인`.
+- [x] 끝: 50MB PDF는 올라가고 그보다 크면 한국어 이유가 보인다. 커밋 `fix: 요청 크기를 읽기 전에 확인`.
 
 한도의 근거: 시험 문서 중 가장 큰 PDF가 13.6MB, 휴대폰 사진이 12.7MB다.
 
