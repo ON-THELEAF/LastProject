@@ -2054,11 +2054,31 @@ select:focus {
   height: 34px;
   background: white;
   border-bottom: 1px solid #dfe4eb;
-  padding: 9px 14px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
   color: #707b8e;
   font-size: 9px;
 }
-.editor-breadcrumb span {
+.editor-breadcrumb p {
+  color: inherit;
+  font-size: inherit;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.editor-breadcrumb output {
+  width: 36px;
+  text-align: center;
+  font-size: 11px;
+}
+.editor-breadcrumb b {
+  font-size: 16px;
+}
+.editor-breadcrumb p span {
   margin: 0 7px;
   color: #a2aab7;
 }
@@ -2066,14 +2086,13 @@ select:focus {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable; /* 스크롤 막대가 생겼다 없어지며 폭 맞춤이 흔들리지 않게 */
   padding: 24px;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
 }
 .managed-paper {
   width: 520px;
   min-height: 650px;
+  margin: 0 auto;
   background: white;
   padding: 48px 52px;
   position: relative;
