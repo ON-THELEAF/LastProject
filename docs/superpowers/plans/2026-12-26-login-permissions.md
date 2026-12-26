@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**상태: 초안. 총괄 승인 전에는 구현하지 않는다.** 총괄이 정할 것은 맨 아래 9절에 모았다.
+**상태: 총괄 승인(2026-12-26, 결정 99~105).** 9절의 추천대로 정했다. 작업은 reviewer가 하나씩 확인한 뒤 다음으로 넘어간다.
 
 **Goal:** 아이디·비밀번호로 로그인해야 프로그램을 쓸 수 있고, 양식은 관리자만 바꾸며, 직원끼리 읽는 문서가 섞이지 않고, 누가 무엇을 바꿨는지 남는다.
 
@@ -49,7 +49,7 @@
 | 직원·관리자: 읽기 | `status`, `upload`, `preview_groups`, `read_start`, `reread`, `read_events`, `cancel_all`, `cancel_current`, `form_names` |
 | 직원·관리자: 확인 | `page_images`, `decide`, `decide_all`, `value_problem`, `parse_value`, `save_doc`, `unpicked`, `save_unpicked` |
 | 직원·관리자: 내보내기 | `export_sheets`, `export_file`, `exported`, `masked_copy` |
-| 직원·관리자: 보기 | `form_list`, `list_templates`, `logout`(새로 만듦) |
+| 직원·관리자: 보기 | `form_list`, `list_templates`, `logout`·`change_password`(새로 만듦) |
 | 관리자: 양식 | `blank_form`, `propose_form`, `form_texts`, `register_form`, `delete_form`, `add_template`, `remove_template` |
 | 관리자: 계정·기록(새로 만듦) | `accounts`, `add_account`, `set_role`, `reset_password`, `delete_account`, `audit_list` |
 | 닫음 | `undo`(화면이 부르지 않음, 결정 29), `save_upload`(`upload`로만 들어와야 하는데 이름으로도 불림) |
@@ -148,9 +148,9 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 
 
 ## 4. 첫 관리자(D1)
 
-기본은 지금 명세서대로다. 계정이 0개이면 서버 PC(요청 주소 127.0.0.1)에서만 "첫 관리자 만들기"가 나온다.
+총괄이 지금 명세서 방식으로 정했다(결정 100). 계정이 0개이면 서버 PC(요청 주소 127.0.0.1)에서만 "첫 관리자 만들기"가 나온다.
 
-활성화 코드 방식으로 정하면 작업 6의 `first_admin`에 코드 칸과 서명 확인이 더해지고, 배포자용 코드 발급 도구가 따로 필요하다. 프로그램에는 확인용 공개 키만 넣는다. 서명 확인은 이미 잠금 파일에 있는 `cryptography==50.0.2`로 할 수 있다. 계정 표와 로그인은 바뀌지 않으므로 나중에 정해도 된다.
+나중에 활성화 코드 방식을 더한다면 작업 6의 `first_admin`에 코드 칸과 서명 확인이 더해지고, 배포자용 코드 발급 도구가 따로 필요하다. 프로그램에는 확인용 공개 키만 넣는다. 서명 확인은 이미 잠금 파일에 있는 `cryptography==50.0.2`로 할 수 있다. 계정 표와 로그인은 바뀌지 않는다.
 
 ## 5. 변경 기록에 남길 것
 
@@ -159,7 +159,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 
 | 양식 | 읽기 양식 등록·삭제 | 양식 이름, "칸 N개, 상자 M개: 칸 이름들". 인쇄 글자(`words`)는 적지 않는다 | |
 | 양식 | 워드 양식 추가·삭제 | 파일 이름 | |
 | 결과 값 | 승인·수정·전체 확정·양식 바꿔 다시 읽기 | 누가, 언제, 무엇(양식 이름 + 칸 이름), `result_id`. **전·후 값은 적지 않는다** | 칸마다 전·후 값, 누가, 언제(지금 `history`에 `by`를 더함) |
-| 계정 | 만들기·지우기·역할·비밀번호 재설정 | 아이디와 역할. 비밀번호는 적지 않는다 | |
+| 계정 | 만들기·지우기·역할·비밀번호 재설정·자기 비밀번호 바꾸기 | 아이디와 역할. 비밀번호는 적지 않는다 | |
 | 설정 | 설정 탭 단계에서 | | |
 
 - **값을 DB에 넣지 않는 이유:** DB는 평문이고 다음 단계의 암호화는 결과 JSON에만 한다. 또 명세서는 결과가 지워지면 값 기록도 지워지고, 변경 기록은 지울 수 없다고 한다. 값을 JSON에만 두면 둘 다 지켜진다.
@@ -174,7 +174,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 
 |---|---|---|
 | 로그인 | `TextInput`(`type="password"`, `onEnter`), `Button`, `Banner` | 아이디, 비밀번호, [로그인] |
 | 첫 관리자 만들기 | 위와 같음 | 아이디, 이름, 비밀번호, 비밀번호 다시 |
-| 위쪽 메뉴 | `TopNav`의 `endContent`에 `Text`, `Button` | "이름 (관리자)", [로그아웃], 서버 상태 |
+| 위쪽 메뉴 | `TopNav`의 `endContent`에 `Text`, `Button` | "이름 (관리자)", [비밀번호 바꾸기], [로그아웃], 서버 상태 |
 | 관리(관리자만) | `SegmentedControl` | 문서 관리처럼 "계정 / 변경 기록" 두 칸. 메뉴는 하나만 늘린다 |
 | 계정 | `List`, `ListItem`, `Dialog`, `Selector`, `AlertDialog` | 만들기, 역할 바꾸기, 비밀번호 재설정, 지우기(한 번 물음) |
 | 변경 기록 | `Table`, `DateInput`, `Selector` | 시각·사용자·종류·한 일·대상·전·후. 날짜·사용자·종류로 거르기, [더 보기] |
@@ -200,7 +200,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 
 
 **Files:** Modify `SERVER/web_app.py`(`do_POST`), `Front/src/api.ts`(`upload`) · Test `tests/test_request_limits.py`
 
-**Interfaces:** Produces `MAX_UPLOAD = 50 * 2**20`, `MAX_JSON = 20 * 2**20`, `Handler._length(name: str) -> int | None`(잘못되면 직접 응답하고 `None`).
+**Interfaces:** Produces `MAX_UPLOAD = 50 * 2**20`, `MAX_JSON = 20 * 2**20`, `Handler._length(name: str) -> int | None`(잘못되면 직접 응답하고 `None`), `Handler._refuse(body: dict, code: int) -> None`(몸통을 버리고 거절).
 
 - [ ] 실패 테스트. 몸통은 보내지 않고 머리글만 보낸다. `raw(site, name, length)`는 응답 번호와 JSON을 돌려주는 이 파일의 도우미다.
 
@@ -214,6 +214,14 @@ def test_bad_sizes_are_refused_before_reading(site, name, length, code):
 ```
 
 - [ ] 구현: 크기는 몸통을 읽기 전에 본다. 413 문구는 "파일이 너무 커요(50MB까지 넣을 수 있어요)". `Handler.timeout = 60`으로 보내다 멈춘 연결을 끊는다. 화면도 `file.size`를 먼저 봐서 큰 파일은 보내지 않고 같은 문구를 보인다(몸통을 읽지 않고 끊으면 브라우저는 "연결되지 않았어요"로 보기 때문이다).
+- [ ] 거절할 때 몸통 버리기. 몸통을 읽지 않고 거절하면 Edge가 응답을 받지 못한다(2026-12-26 재현: 몸통 100KB까지는 20번 모두 401을 받고, 1MB와 20MB는 20번 모두 연결 오류. 64KB씩 읽어 버린 뒤 응답하면 모두 401을 받음). 그래서 `_refuse`는 한도 안의 몸통을 64KB씩 읽어 버리고(메모리에 쌓지 않음) 응답한다. 한도를 넘거나 길이가 잘못된 요청은 읽지 않고 끊는다. 지금의 403·404와 작업 3·6의 401·403·404가 모두 이것을 쓴다.
+
+```python
+def test_refused_request_reads_the_body_first(site):      # 없는 기능에 5MB를 보내도 404와 이유를 받는다
+def test_exact_limit_passes_and_one_more_byte_does_not(site):
+def test_chunked_request_is_411(site):
+```
+
 - [ ] 끝: 50MB PDF는 올라가고 그보다 크면 한국어 이유가 보인다. 커밋 `fix: 요청 크기를 읽기 전에 확인`.
 
 한도의 근거: 시험 문서 중 가장 큰 PDF가 13.6MB, 휴대폰 사진이 12.7MB다.
@@ -234,6 +242,7 @@ def add_account(login_id, name, role, password, first=False) -> Account   # firs
 def list_accounts() -> list[Account]
 def set_role(account_id, role) -> None
 def reset_password(account_id, password) -> None
+def change_password(account_id, old, new, keep_token) -> None   # keep_token의 세션만 남긴다
 def delete_account(account_id) -> None
 def login(login_id, password, now=time.time) -> str          # 토큰. 틀림·잠김은 ValueError
 def session(token, now=time.time) -> Account | None
@@ -369,13 +378,14 @@ def test_password_and_token_are_not_logged(site, capsys):
 
 **Files:** Modify `SERVER/web_api.py`, `Front/src/App.tsx`, `ui.tsx`(`Screen`에 `admin`) · Create `Front/src/admin.tsx`, `SERVER/reset_admin.py`, `tests/test_account_web.py`
 
-**Interfaces:** Produces API `accounts()`, `add_account(login_id, name, role, password)`, `set_role(id, role)`, `reset_password(id, password)`, `delete_account(id)`. 명령 `python SERVER/reset_admin.py <아이디>`.
+**Interfaces:** Produces API `accounts()`, `add_account(login_id, name, role, password)`, `set_role(id, role)`, `reset_password(id, password)`, `delete_account(id)`, `change_password(old, new)`(로그인한 사람 모두, 자기 것만). 명령 `python SERVER/reset_admin.py <아이디>`.
 
 - [ ] 실패 테스트:
 
 ```python
 def test_answers_never_contain_password_fields(site):     # accounts()의 키 == {"id","login_id","name","role"}
 def test_deleting_an_account_stops_its_work(site):        # 읽던 작업 취소, 올린 파일 삭제, 다음 요청 401
+def test_own_password_needs_the_old_one(site):            # 틀리면 거절(5번이면 잠금), 바꾸면 이 창의 로그인만 남음
 def test_reset_command_changes_only_admins(tmp_path):     # 직원 아이디는 거절, 비밀번호는 인자로 받지 않음(getpass)
 ```
 
@@ -384,7 +394,7 @@ def test_reset_command_changes_only_admins(tmp_path):     # 직원 아이디는 
 
 ### 작업 10: 양식·계정 변경 기록
 
-**Files:** Create `DB/audit.py`, `tests/test_audit.py` · Modify `DB/accounts.py`(표와 트리거), `SERVER/web_api.py`(양식 4개, 계정 4개), `SERVER/reset_admin.py`
+**Files:** Create `DB/audit.py`, `tests/test_audit.py` · Modify `DB/accounts.py`(표와 트리거), `SERVER/web_api.py`(양식 4개, 계정 5개), `SERVER/reset_admin.py`
 
 **Interfaces:** Produces
 
@@ -468,9 +478,11 @@ def test_saving_without_change_adds_nothing(site):        # 칸 고르기만 한
 
 3·4번이 끝나기 전에는 여러 PC에서 쓸 수 없다. 이번 단계의 "여러 직원"은 한 PC에서 브라우저 프로필을 나눠 확인한다.
 
-## 9. 총괄이 정할 것
+## 9. 총괄이 정한 것
 
-| # | 질문 | 추천과 이유 |
+아래 추천대로 승인했다(2026-12-26). 차례로 결정 99~105이다.
+
+| # | 질문 | 정한 답과 이유 |
 |---|---|---|
 | 1 | 이 계획대로 구현을 시작할까? | 시작. 여러 직원이 쓰기 전에 꼭 필요한 것만 담았다 |
 | 2 | 첫 관리자(D1)를 어떻게 만들까? | 서버 PC에서 처음 켤 때 만들기. 지금 명세서와 같고, 활성화 코드는 나중에 더해도 다른 부분이 바뀌지 않는다 |
@@ -478,11 +490,11 @@ def test_saving_without_change_adds_nothing(site):        # 칸 고르기만 한
 | 4 | 결과 값의 전·후 값을 서버 DB에도 적을까? | 적지 않음. DB는 평문이라 개인정보가 남고, 지울 수도 없다. 관리자는 누가·언제·어느 칸인지만 본다 |
 | 5 | 계정 변경도 변경 기록에 남길까? (명세서에는 양식·설정·결과 값만 있음) | 남김. 누가 관리자가 됐는지 모르면 다른 기록도 믿기 어렵다 |
 | 6 | 고른 칸 기억을 직원마다 나눌까? | 나누지 않음. 결정 28이 "양식마다"이고, 직원이 읽을 때마다 바꿀 수 있다 |
-| 7 | 직원이 자기 비밀번호를 바꾸는 기능을 넣을까? (명세서에 없는 새 기능) | 넣음. 없으면 관리자가 모든 직원의 비밀번호를 알아 "누가 바꿨는지"가 흔들린다. 승인하면 작업 9에 더한다 |
+| 7 | 직원이 자기 비밀번호를 바꾸는 기능을 넣을까? (명세서에 없는 새 기능) | 넣음. 없으면 관리자가 모든 직원의 비밀번호를 알아 "누가 바꿨는지"가 흔들린다. 작업 9에 더했다 |
 
 ### 기능명세서와 어긋나거나 비어 있는 점
 
-승인 뒤 명세서를 함께 고친다. 답이 정해지기 전에는 고치지 않는다.
+1·2·3·5·6번은 명세서를 고쳤다(2026-12-26). 4번은 다시 열기 단계에서 정한다.
 
 1. FEAT-037은 기록 한 줄에 전 값·후 값이 있다고 하지만, 같은 기능에서 결과가 지워지면 값도 지워지고 기록은 지울 수 없다고 한다. 9절 4번으로 푼다.
 2. FEAT-035는 잠금 시각을 계정에 둔다. 이 계획은 따로 둔다(`login_fails`). 계정에만 두면 잠기는지로 아이디가 있는지 알 수 있다.
