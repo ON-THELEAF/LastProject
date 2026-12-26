@@ -68,8 +68,14 @@ export async function callFile(name: string, body: object): Promise<Blob> {
   return res.blob();
 }
 
+// 서버(web_app.py MAX_UPLOAD)와 같은 한도. 넘는 파일을 보내면 서버가 읽지 않고 끊어 "연결되지 않았어요"로 보이므로 보내기 전에 본다
+export const MAX_UPLOAD = 50 * 2 ** 20;
+export const TOO_BIG = "파일이 너무 커요(50MB까지 넣을 수 있어요)";
+
 // 브라우저는 파일 경로를 모르므로 내용을 이 PC의 작업 폴더로 보내고 그 경로를 받는다.
 export async function upload(files: File[]): Promise<Uploaded[]> {
+  const big = files.find((f) => f.size > MAX_UPLOAD);
+  if (big) throw new Error(`${big.name}: ${TOO_BIG}`);
   const batch = Math.random().toString(36).slice(2) + Date.now().toString(36);
   return Promise.all(
     files.map(async (file, i) => {

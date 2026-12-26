@@ -44,6 +44,7 @@ def site(tmp_path, monkeypatch):
         c.close()
         return r, data
     send.api, send.out, send.root = api, out, tmp_path
+    send.port = server.server_port
     yield send
     server.shutdown()
     server.server_close()

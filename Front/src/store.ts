@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { call, DOCX_REJECT, READ_EXT, report, reviewCount, upload, type Doc, type Field, type PageImage } from "./api";
+import { call, DOCX_REJECT, MAX_UPLOAD, READ_EXT, report, reviewCount, TOO_BIG, upload, type Doc, type Field, type PageImage } from "./api";
 
 type Waiting = { name: string; path: string; reading: boolean; group: string }; // group: 한 문서로 읽는 묶음의 첫 파일 경로
 type Failed = { name: string; reason: string };
@@ -103,11 +103,11 @@ export function useReaderStore() {
   }, [jobs]);
 
   const addFiles = async (files: File[]) => {
-    const ok = files.filter((f) => READ_EXT.test(f.name));
+    const ok = files.filter((f) => READ_EXT.test(f.name) && f.size <= MAX_UPLOAD);
     const bad = files.filter((f) => !ok.includes(f));
     setFailed((x) => [
       ...x,
-      ...bad.map((f) => ({ name: f.name, reason: /\.docx$/i.test(f.name) ? DOCX_REJECT : "지원하지 않는 파일이에요(PDF·PNG·JPG만 읽어요)" })),
+      ...bad.map((f) => ({ name: f.name, reason: /\.docx$/i.test(f.name) ? DOCX_REJECT : !READ_EXT.test(f.name) ? "지원하지 않는 파일이에요(PDF·PNG·JPG만 읽어요)" : TOO_BIG })),
     ]);
     if (!ok.length) return;
     try {

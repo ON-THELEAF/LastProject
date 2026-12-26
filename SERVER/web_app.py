@@ -7,6 +7,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,8 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]   # 프로젝트 맨 위
 DIST = ROOT / "Front" / "dist"
 sys.path[:0] = [str(ROOT), str(ROOT / "SERVER"), str(ROOT / "Fuc")]   # DB·Fuc 폴더, 서버 파일, 엔진(import bridgedocs)
+MAX_UPLOAD = 50 * 2**20      # 시험 문서 중 가장 큰 PDF 13.6MB, 휴대폰 사진 12.7MB
+MAX_JSON = 100 * 2**20     # export_file은 문서 전체를 보낸다(쪽 글자 위치 포함): 합성 10쪽×200건 26MB, 50쪽×100건 58MB
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EDGE_PATHS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -41,6 +44,7 @@ def find_browser():
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".woff2": "font/woff2"}      # 기본값은 octet-stream
     api = None      # web_api.Api (start_server가 넣음). None이면 화면 파일만 준다
+    timeout = 60    # 보내다 멈춘 연결을 끊는다. 소켓 읽기·쓰기에만 걸려 오래 걸리는 처리는 끊지 않는다
 
     def log_message(self, *args):
         pass
@@ -56,19 +60,49 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _size(self) -> int | None:
+        """머리글에 적힌 몸통 크기. 없거나 잘못됐거나 조각(chunked)으로 보내면 None."""
+        size = self.headers.get("Content-Length", "")
+        if self.headers.get("Transfer-Encoding") or not re.fullmatch(r"\d{1,18}", size, re.ASCII):
+            return None
+        return int(size)
+
+    def _length(self, name: str) -> int | None:
+        """몸통을 읽기 전에 크기를 본다. 잘못됐으면 여기서 답하고 None."""
+        size = self._size()
+        if size is None:
+            missing = self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length") is None
+            self._refuse({"error": "요청 크기를 알 수 없거나 잘못됐어요"}, 411 if missing else 400)
+        elif size > (MAX_UPLOAD if name == "upload" else MAX_JSON):
+            self._refuse({"error": "파일이 너무 커요(50MB까지 넣을 수 있어요)" if name == "upload"
+                          else f"한 번에 보내는 내용이 너무 커요({MAX_JSON >> 20}MB까지) — 문서를 나눠서 해 주세요"}, 413)
+        else:
+            return size
+
+    def _refuse(self, body: dict, code: int) -> None:
+        """거절. 몸통을 안 읽고 끊으면 Edge가 답을 못 받으므로 한도 안이면 읽어 버린다. 한도를 넘거나 크기를 모르면 읽지 않는다."""
+        left = self._size() or 0
+        if left <= (MAX_UPLOAD if self.path[5:].split("?")[0] == "upload" else MAX_JSON):
+            while left and (chunk := self.rfile.read(min(left, 2**16))):
+                left -= len(chunk)
+        self._reply(body, code)
+
     def do_POST(self):
         host = self.headers.get("Host", "").split(":")[0]
         if host != "127.0.0.1" or self.headers.get("X-BD") != "1" or not self.path.startswith("/api/") or not self.api:
-            return self._reply({"error": "허용하지 않는 요청"}, 403)
+            return self._refuse({"error": "허용하지 않는 요청"}, 403)
         name = self.path[5:].split("?")[0]
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        fn = None if name.startswith("_") else getattr(self.api, name, None)
+        if name != "upload" and not callable(fn):
+            return self._refuse({"error": f"없는 기능 — {name}"}, 404)
+        size = self._length(name)
+        if size is None:
+            return
+        body = self.rfile.read(size)
         try:
             if name == "upload":
                 result = self.api.save_upload(self.headers.get("X-Batch", ""), unquote(self.headers.get("X-Name", "")), body)
             else:
-                fn = getattr(self.api, name, None)
-                if name.startswith("_") or not callable(fn):
-                    return self._reply({"error": f"없는 기능 — {name}"}, 404)
                 result = fn(**(json.loads(body or b"{}")))
         except ValueError as err:          # 엔진의 약속: 화면에 그대로 보여 줄 한국어 문구
             return self._reply({"error": str(err)})
