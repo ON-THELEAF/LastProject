@@ -108,6 +108,7 @@ def _get(port, path):
 
 
 @pytest.mark.parametrize("path", ["새 문서 종류.json", "새 문서 종류.tmp", "고른 칸.json", "고른 칸.tmp", "설정.json", "양식/a.docx",
+                                  "사무소.db", "사무소.db-journal", "사무소.db.new",
                                   "실제 문서/a.png", "실제문서/a.png", "문서 예시/a.png", "PRODUCT-BRIEF.md", "models/a", "서식 받음/a"])
 def test_files_with_personal_data_are_not_committed(path):
     """등록 양식에는 문서에서 온 글자가 남을 수 있다. 저장소는 공개다."""
