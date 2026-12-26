@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { flushSync } from "react-dom";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Button as AstryxButton } from "@astryxdesign/core/Button";
@@ -11,7 +11,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, report, upload, type Template } from "./api";
 import { Badge, Button, Icon } from "./ui";
-import { clampZoom, dragZoom, fitZoom, MAX, MIN, STEP } from "./zoom";
+import { clampZoom, fitZoom, MAX, MIN, STEP } from "./zoom";
 
 // 문단 글자에서 빈칸 {{…}}만 파랗게
 function Paragraph({ text }: { text: string }) {
@@ -22,7 +22,6 @@ function Paragraph({ text }: { text: string }) {
 // 종이 크기: 직접 바꾸기 전에는 가운데 칸의 폭을 따라간다
 function useZoom() {
   const canvas = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ y: number; zoom: number } | null>(null);
   const [fit, setFit] = useState(100);
   const [chosen, setChosen] = useState<number | null>(null);
   const zoom = chosen ?? fit;
@@ -43,25 +42,7 @@ function useZoom() {
     el.scrollLeft = middle * el.scrollWidth - el.clientWidth / 2;
   };
 
-  const stop = () => {
-    drag.current = null;
-  };
-  const wheelDrag = {
-    onMouseDown: (e: MouseEvent) => e.button === 1 && e.preventDefault(), // 브라우저의 자동 스크롤을 막는다
-    onPointerDown: (e: PointerEvent) => {
-      if (e.button !== 1) return;
-      drag.current = { y: e.clientY, zoom };
-      canvas.current!.setPointerCapture(e.pointerId); // 종이 밖으로 끌어도 이어진다
-    },
-    onPointerMove: (e: PointerEvent) => {
-      if (!drag.current) return;
-      const next = dragZoom(drag.current.zoom, drag.current.y, e.clientY);
-      if (next !== zoom) zoomTo(next);
-    },
-    onPointerUp: stop,
-    onLostPointerCapture: stop,
-  };
-  return { canvas, zoom, zoomTo, wheelDrag };
+  return { canvas, zoom, zoomTo };
 }
 
 export function DocumentManager({ templates, refresh }: { templates: Template[]; refresh: () => Promise<Template[]> }) {
@@ -69,7 +50,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [justAdded, setJustAdded] = useState("");
-  const { canvas, zoom, zoomTo, wheelDrag } = useZoom();
+  const { canvas, zoom, zoomTo } = useZoom();
   const current = templates.find((t) => t.id === selectedId) ?? templates[0];
 
   const addFiles = async (files: File[]) => {
@@ -170,7 +151,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
             <output aria-label="종이 크기">{zoom}%</output>
             <IconButton label="종이 크게" size="sm" variant="ghost" icon={<b>+</b>} isDisabled={zoom >= MAX} onClick={() => zoomTo(clampZoom(zoom + STEP))} />
           </div>
-          <div className="template-canvas" ref={canvas} {...wheelDrag}>
+          <div className="template-canvas" ref={canvas}>
             <div className="managed-paper" style={{ zoom: zoom / 100 }}>
               <div className="doc-watermark">B</div>
               {!current && <p className="managed-copy">[문서 양식 추가]로 워드 양식(.docx)을 넣어 주세요.</p>}
