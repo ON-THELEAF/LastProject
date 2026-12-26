@@ -70,7 +70,7 @@ def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=N
     with _lock:
         current = _custom_raw(strict=True)
         if name in current:
-            raise ValueError(f"'{name}'은 이미 있는 문서 종류예요")
+            raise ValueError(f"이미 있는 양식 이름이에요: {name}")
         kinds = kinds or {}
         boxes = {k: valid_box(b) for k, b in (boxes or {}).items()}
         printed = printed or {}

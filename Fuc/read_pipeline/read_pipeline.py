@@ -2,6 +2,7 @@
 import json
 import re
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -22,10 +23,31 @@ from DB.forms import custom_form, joint_item, page_anchors, question  # noqa: E4
 MAX_SIDE = 1754      # 이미지 파일의 긴 변이 이보다 크면 줄인다(A4 150dpi와 같은 크기, PDF와 같은 해상도로 읽는다. 결정 70)
 
 
+@contextmanager
+def opening():
+    """파일을 여는 동안의 오류를 직원이 읽을 이유로 바꾼다(원래 문구는 영어이고 서버 폴더 경로가 들어 있다)."""
+    try:
+        yield
+    except Image.DecompressionBombError as err:
+        raise ValueError("그림이 너무 커요 — 크기를 줄여 다시 넣어 주세요") from err
+    except (RuntimeError, OSError, SyntaxError) as err:       # SyntaxError: PIL이 깨진 PNG에 낸다
+        if out_of_memory(err):
+            raise
+        raise ValueError("파일을 열 수 없어요 — 비었거나 깨진 파일이 아닌지 확인하세요") from err
+
+
+def open_pdf(path):
+    """내용을 읽어서 연다: 파일을 잡고 있지 않게(깨진 PDF도 지울 수 있게)."""
+    doc = pymupdf.open(stream=Path(path).read_bytes(), filetype="pdf")
+    if doc.needs_pass:
+        raise ValueError("비밀번호가 걸린 PDF예요 — 비밀번호를 없앤 뒤 다시 넣어 주세요")
+    return doc
+
+
 def open_image(path):
     """이미지 파일 → 바로 세운(휴대폰 사진) RGB. 큰 이미지는 GPU 메모리가 넘치므로 긴 변을 MAX_SIDE로 줄인다.
     읽기·확인 화면·가린 사본이 모두 이 함수를 써야 상자 자리가 맞는다."""
-    with Image.open(path) as im:
+    with opening(), Image.open(path) as im:
         img = ImageOps.exif_transpose(im).convert("RGB")
     img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
     return img
@@ -42,7 +64,8 @@ def load_pages(paths):
     pages = []
     for p in map(Path, paths):
         if p.suffix.lower() == ".pdf":
-            pages += [render(pg)[0] for pg in pymupdf.open(stream=p.read_bytes(), filetype="pdf")]     # 파일을 잡고 있지 않게(깨진 PDF도 지울 수 있게)
+            with opening():
+                pages += [render(pg)[0] for pg in open_pdf(p)]
         else:
             pages.append(open_image(p))
     return pages
@@ -57,13 +80,13 @@ def read_pages(paths, ocr, deskew=False):
     layer = {}
     for p in paths:
         if Path(p).suffix.lower() == ".pdf":
-            layer[str(p)] = extract_text_layer(p)
+            with opening():
+                open_pdf(p).close()
+                layer[str(p)] = extract_text_layer(p)
     pages, lines_list, routes = [], [], []
     for p in paths:
         if str(p) in layer:
             info = layer[str(p)]
-            if info and info[0].get("error"):
-                raise ValueError(f"{Path(p).name}: PDF를 열 수 없음({info[0]['error']})")
             for pg, li in zip(pymupdf.open(p), info):
                 img = render(pg)[0]
                 if li["usable"] and li["items"]:
@@ -89,10 +112,7 @@ def ocr_lines(ocr, img):
 
 def read_blank(paths, ocr):
     """빈 서식 파일 → (쪽 이미지 목록, 인쇄 글자 위치). PDF도 그림으로 읽는다: 나중에 올 스캔과 글자가 같은 모양으로 나뉘게."""
-    try:
-        pages = load_pages(paths)
-    except (RuntimeError, OSError, Image.DecompressionBombError) as err:
-        raise ValueError("서식 파일을 열 수 없어요 — 깨졌거나 암호가 걸린 파일이 아닌지 확인하세요") from err
+    pages = load_pages(paths)
     return pages, page_anchors([ocr_lines(ocr, pg) for pg in pages], [pg.size for pg in pages])
 
 
