@@ -11,7 +11,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, report, upload, type Template } from "./api";
 import { Badge, Button, Icon } from "./ui";
-import { clampZoom, fitZoom, MAX, MIN, STEP } from "./zoom";
+import { clampZoom, fitScale, MAX, MIN, paperScale, STEP } from "./zoom";
 
 // 문단 글자에서 빈칸 {{…}}만 파랗게
 function Paragraph({ text }: { text: string }) {
@@ -19,15 +19,14 @@ function Paragraph({ text }: { text: string }) {
   return <p className="managed-copy">{parts.map((p, i) => (/^\{\{/.test(p) ? <b key={i}>{p}</b> : p))}</p>;
 }
 
-// 종이 크기: 직접 바꾸기 전에는 가운데 칸의 폭을 따라간다
+// 종이 크기: 100% = 가운데 칸의 폭에 맞춘 크기. 칸의 폭이 바뀌면 같은 비율로 따라간다
 function useZoom() {
   const canvas = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState(100);
-  const [chosen, setChosen] = useState<number | null>(null);
-  const zoom = chosen ?? fit;
+  const [fit, setFit] = useState(1);
+  const [zoom, setZoom] = useState(100);
 
   useEffect(() => {
-    const watch = new ResizeObserver(([entry]) => setFit(fitZoom(entry.contentRect.width))); // 안쪽 여백을 뺀 폭
+    const watch = new ResizeObserver(([entry]) => setFit(fitScale(entry.contentRect.width))); // 안쪽 여백을 뺀 폭
     watch.observe(canvas.current!);
     return () => watch.disconnect();
   }, []);
@@ -37,12 +36,12 @@ function useZoom() {
     const el = canvas.current!;
     const top = el.scrollTop / zoom;
     const middle = (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth;
-    flushSync(() => setChosen(next));
+    flushSync(() => setZoom(next));
     el.scrollTop = top * next;
     el.scrollLeft = middle * el.scrollWidth - el.clientWidth / 2;
   };
 
-  return { canvas, zoom, zoomTo };
+  return { canvas, zoom, scale: paperScale(fit, zoom), zoomTo };
 }
 
 export function DocumentManager({ templates, refresh }: { templates: Template[]; refresh: () => Promise<Template[]> }) {
@@ -50,7 +49,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [justAdded, setJustAdded] = useState("");
-  const { canvas, zoom, zoomTo } = useZoom();
+  const { canvas, zoom, scale, zoomTo } = useZoom();
   const current = templates.find((t) => t.id === selectedId) ?? templates[0];
 
   const addFiles = async (files: File[]) => {
@@ -152,7 +151,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
             <IconButton label="종이 크게" size="sm" variant="ghost" icon={<b>+</b>} isDisabled={zoom >= MAX} onClick={() => zoomTo(clampZoom(zoom + STEP))} />
           </div>
           <div className="template-canvas" ref={canvas}>
-            <div className="managed-paper" style={{ zoom: zoom / 100 }}>
+            <div className="managed-paper" style={{ zoom: scale }}>
               <div className="doc-watermark">B</div>
               {!current && <p className="managed-copy">[문서 양식 추가]로 워드 양식(.docx)을 넣어 주세요.</p>}
               {current && !current.ok && <p className="managed-copy">이 워드 파일을 읽을 수 없어요.</p>}
