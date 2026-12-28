@@ -20,7 +20,7 @@ def main() -> None:
         password = getpass.getpass("새 비밀번호(8자 이상, 입력해도 보이지 않아요): ")
         if password != getpass.getpass("새 비밀번호 다시: "):
             sys.exit("두 비밀번호가 서로 달라요. 바꾸지 않았어요")
-        accounts.reset_password(admin.id, password, by=admin.id)      # 입력하는 사이에 직원이 됐으면 바꾸지 않는다
+        accounts.reset_password(admin.id, password, by=admin.id, command=True)      # 입력하는 사이에 직원이 됐으면 바꾸지 않는다
     except ValueError as err:
         sys.exit(str(err))
     except sqlite3.Error:

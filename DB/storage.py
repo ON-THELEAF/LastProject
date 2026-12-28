@@ -91,6 +91,17 @@ def _write(data, p=None):
     os.replace(tmp, p)      # 읽는 쪽이 반쯤 쓴 파일을 보지 않게
 
 
+def put_back(path, data):
+    """양식 파일을 바꾸기 전 내용으로 되돌린다. data가 None이면 없던 파일이라 지운다."""
+    with _lock:
+        if data is None:
+            path.unlink(missing_ok=True)
+            return
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)      # 디스크가 가득 차 못 쓰면 지금 파일이라도 온전히 남게
+        os.replace(tmp, path)
+
+
 def count_trial(name, paths, edits, done):
     """시험 기간 양식(SPEC-020)의 문서를 저장했을 때 센다(결정 92). 다 확인했고(done) 고친 칸이 없는 새 문서면 하나 줄이고(0이면 끝),
     고친 칸이 있으면 다시 TRIAL_DOCS건부터. paths: 원본 파일들, edits: {고친 칸 이름: 고친 횟수}.

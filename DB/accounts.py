@@ -57,6 +57,10 @@ class Account(NamedTuple):
     role: str      # 'admin' | 'staff'
 
 
+PC_COMMAND = Account(None, "서버 PC 명령", "서버 PC 명령", "admin")      # 계정 없이 이 PC에서 바꾼 기록의 이름. 아이디에는 빈칸을 못 써서 겹치지 않는다
+ROLES = {"admin": "관리자", "staff": "직원"}
+
+
 def db_path():
     return custom_path().with_name("사무소.db")
 
@@ -180,10 +184,20 @@ def _account(db, account_id):
     return Account(*row)
 
 
+def record(db, who, kind, action, target, before="", after="", result_id=None):
+    """변경 기록 한 줄. 바꾸는 일과 같은 트랜잭션(db)에서 적어, 둘 다 남거나 둘 다 남지 않게 한다. 비밀번호와 문서의 값은 넘기지 않는다."""
+    db.execute("INSERT INTO audit (at, account_id, login_id, name, kind, action, target, before, after, result_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (datetime.now().isoformat(timespec="seconds"), who.id, who.login_id, who.name, kind, action, target, before, after, result_id))
+
+
 def _check_admin(db, by):
-    """by: 이 일을 시킨 계정 번호. 권한을 확인하고 저장하는 사이에 지워졌거나 직원이 됐으면 하지 않는다. None이면 프로그램이 직접 부른 것."""
-    if by is not None and not db.execute("SELECT 1 FROM accounts WHERE id = ? AND role = 'admin'", (by,)).fetchone():
+    """by: 이 일을 시킨 계정 번호 → 기록에 적을 사람. 권한을 확인하고 저장하는 사이에 지워졌거나 직원이 됐으면 하지 않는다. None이면 프로그램이 직접 부른 것."""
+    if by is None:
+        return PC_COMMAND
+    row = db.execute("SELECT id, login_id, name, role FROM accounts WHERE id = ? AND role = 'admin'", (by,)).fetchone()
+    if not row:
         raise ValueError("관리자만 할 수 있어요")
+    return Account(*row)
 
 
 def _keep_an_admin(db):
@@ -208,34 +222,38 @@ def add_account(login_id, name, role, password, first=False, by=None):
         raise ValueError("첫 계정은 관리자여야 해요")
     salt, pw_hash = _salted(password)
     with connect(write=True) as db:
-        _check_admin(db, by)
+        who = _check_admin(db, by)
         if first and db.execute("SELECT 1 FROM accounts").fetchone():
             raise ValueError("이미 계정이 있어요 — 로그인하세요")
         if db.execute("SELECT 1 FROM accounts WHERE login_id = ?", (login_id,)).fetchone():
             raise ValueError("이미 있는 아이디예요")
         made = db.execute("INSERT INTO accounts (login_id, name, role, salt, pw_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                           (login_id, name, role, salt, pw_hash, datetime.now().isoformat(timespec="seconds")))
-        return Account(made.lastrowid, login_id, name, role)
+        account = Account(made.lastrowid, login_id, name, role)
+        record(db, account if first else who, "계정", "계정 만들기", login_id, after=ROLES[role])
+        return account
 
 
 def set_role(account_id, role, by=None):
     role = _role(role)
     with connect(write=True) as db:
-        _check_admin(db, by)
-        _account(db, account_id)
+        who, old = _check_admin(db, by), _account(db, account_id)
+        if old.role == role:      # 바뀐 것이 없으면 기록하지 않는다
+            return
+        record(db, who, "계정", "역할 바꾸기", old.login_id, ROLES[old.role], ROLES[role])
         db.execute("UPDATE accounts SET role = ? WHERE id = ?", (role, account_id))
         _keep_an_admin(db)
 
 
-def reset_password(account_id, password, by=None):
-    """관리자가 새 비밀번호를 정한다. 그 계정의 세션을 모두 끊고 잠금을 푼다."""
+def reset_password(account_id, password, by=None, command=False):
+    """관리자가 새 비밀번호를 정한다. 그 계정의 세션을 모두 끊고 잠금을 푼다. command: 재설정 명령이 불렀다(누가 쳤는지 몰라 사람 이름으로 적지 않는다)."""
     password = _password(password)
     with connect() as db:
         _account(db, account_id)
     salt, pw_hash = _salted(password)
     with connect(write=True) as db:
-        _check_admin(db, by)
-        login_id = _account(db, account_id).login_id
+        who, login_id = _check_admin(db, by), _account(db, account_id).login_id
+        record(db, PC_COMMAND if command else who, "계정", "비밀번호 재설정", login_id)
         db.execute("UPDATE accounts SET salt = ?, pw_hash = ? WHERE id = ?", (salt, pw_hash, account_id))
         db.execute("DELETE FROM sessions WHERE account_id = ?", (account_id,))
         db.execute("DELETE FROM login_fails WHERE login_id = ?", (login_id,))
@@ -253,14 +271,15 @@ def change_password(account_id, old, new, keep_token):
             if not db.execute("UPDATE accounts SET salt = ?, pw_hash = ? WHERE id = ? AND pw_hash = ?",
                               (salt, pw_hash, account_id, old_hash)).rowcount:      # 계산하는 사이에 재설정됨
                 raise ValueError(WRONG)
+            record(db, _account(db, account_id), "계정", "비밀번호 바꾸기", login_id)
             db.execute("DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?", (account_id, _token_hash(keep_token)))
             db.execute("DELETE FROM login_fails WHERE login_id = ?", (login_id,))
 
 
 def delete_account(account_id, by=None):
     with connect(write=True) as db:
-        _check_admin(db, by)
-        _account(db, account_id)
+        who, old = _check_admin(db, by), _account(db, account_id)
+        record(db, who, "계정", "계정 지우기", old.login_id, before=ROLES[old.role])
         db.execute("DELETE FROM accounts WHERE id = ?", (account_id,))      # 세션도 함께 지워진다(CASCADE)
         _keep_an_admin(db)
 

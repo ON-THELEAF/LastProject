@@ -25,7 +25,7 @@ from PySide6.QtCore import Qt
 
 from Fuc.redact.redact import check_mask, copy_name
 from Fuc.view.view import image_payload
-from DB import accounts
+from DB import accounts, audit, storage
 from access import caller
 
 log = logging.getLogger(__name__)
@@ -72,6 +72,11 @@ class Result(NamedTuple):
     id: str
 
 
+def _form_text(fields: list[dict]) -> str:
+    """변경 기록에 적을 양식의 칸. 서식의 인쇄 글자(words·printed)는 적지 않는다."""
+    return f"칸 {len(fields)}개, 상자 {sum(f.get('box') is not None for f in fields)}개: {', '.join(f['label'].strip() for f in fields)}"
+
+
 def _me() -> tuple[int, str]:
     who = caller.get()
     return who.account.id, who.window
@@ -88,6 +93,7 @@ class Api:
         self._ocr_busy = False                # 읽기가 아닌 일(가린 사본·빈 서식)이 OCR을 쓰는 중
         self.shelf: dict[int, int] = {}       # 계정마다 지금 올린 파일을 두는 자리의 번호. 지울 때 올려, 다시 로그인해 올린 것과 섞이지 않게 한다
         self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
+        self._forms = threading.Lock()        # 양식은 한 번에 하나만 바꾼다: 기록에 적은 이름과 칸이 실제로 바뀐 것과 같게
         # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
         shutil.rmtree(UPLOADS, ignore_errors=True)
 
@@ -385,11 +391,29 @@ class Api:
     def form_list(self) -> list[dict]:
         return self.svc.form_list()
 
+    @contextmanager
+    def _form_change(self, path: Path, action: str, target: str, before: str = "", after: str = ""):
+        """기록을 넣고 양식 파일(path)을 바꾼 뒤 기록을 저장한다. 기록을 저장하지 못하면 파일을 되돌린다. _forms를 잡고 부른다.
+        shortcut: 바꾼 뒤 저장하기 전에 PC가 꺼지면 기록 없이 양식만 바뀐다, 막으려면 양식도 DB에 둔다."""
+        old, changed = path.read_bytes() if path.exists() else None, False
+        try:
+            with audit.logged(caller.get().account, "양식", action, target, before, after):
+                yield
+                changed = True
+        except BaseException:
+            if changed:
+                storage.put_back(path, old)
+            raise
+
     def delete_form(self, name: str) -> None:
-        self.svc.delete_custom_type(name)
+        with self._forms:
+            form = storage.custom_forms().get(name)      # 없으면 아래에서 거절한다
+            with self._form_change(storage.custom_path(), "읽기 양식 삭제", name, before=_form_text(list(form["fields"].values())) if form else ""):
+                self.svc.delete_custom_type(name)
 
     def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
-        return self.svc.register_form(name, fields, anchors, remove)
+        with self._forms, self._form_change(storage.custom_path(), "읽기 양식 등록", (name or "").strip(), after=_form_text(fields)):
+            return self.svc.register_form(name, fields, anchors, remove)
 
     # ── 계정 관리(FEAT-035). 관리자만(access.ACCESS) ──
     def accounts(self) -> list[dict]:
@@ -471,8 +495,16 @@ class Api:
         return out
 
     def add_template(self, path: str) -> dict:
-        return self.svc.add_template(self._uploaded([path])[0])
+        up = self._uploaded([path])[0]
+        with self._forms:
+            target = self.svc.new_template_path(up)
+            with self._form_change(target, "워드 양식 추가", target.name):
+                return self.svc.add_template(up)
 
     def remove_template(self, id: str) -> None:
-        self.svc.remove_template(id)
+        with self._forms:
+            path = self.svc.template_path(id)
+            if path.exists():      # 이미 없으면 바뀐 것이 없어 기록하지 않는다
+                with self._form_change(path, "워드 양식 삭제", path.name):
+                    self.svc.remove_template(id)
 

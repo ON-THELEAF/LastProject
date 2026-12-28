@@ -258,8 +258,8 @@ class DesktopService:
         docx = sorted(folder.glob("*.docx")) if folder and folder.is_dir() else []
         return [{"id": str(p), "name": p.name, "kind": "docx", "doc_type": None, "path": p} for p in docx if not p.name.startswith("~$")]
 
-    def add_template(self, path: Path) -> dict:
-        """새 워드 양식을 프로그램의 양식 폴더로 복사해 둔다(다음에 켜도 남음). 같은 이름이 있으면 ' (2)'를 붙인다."""
+    def new_template_path(self, path: Path) -> Path:
+        """이 워드 양식을 넣을 자리. 같은 이름이 있으면 ' (2)'를 붙인다."""
         path = Path(path)
         if path.suffix.lower() != ".docx" or not path.is_file():
             raise ValueError(f"워드 양식(.docx) 파일을 고르세요 — {path.name}")
@@ -268,18 +268,28 @@ class DesktopService:
         while target.exists():
             n += 1
             target = folder / f"{path.stem} ({n}).docx"
+        return target
+
+    def add_template(self, path: Path) -> dict:
+        """새 워드 양식을 프로그램의 양식 폴더로 복사해 둔다(다음에 켜도 남음)."""
+        target = self.new_template_path(path)
         try:
-            folder.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(path.read_bytes())
+            data = Path(path).read_bytes()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
         except OSError as err:
-            raise ValueError(f"양식을 저장할 수 없음 — {folder} ({err.strerror or err})") from err
+            target.unlink(missing_ok=True)      # 쓰다 만 양식이 기록 없이 목록에 남지 않게
+            raise ValueError(f"양식을 저장할 수 없음 — {target.parent} ({err.strerror or err})") from err
         return next(t for t in self.list_templates() if t["id"] == str(target))
 
-    def remove_template(self, template_id: str) -> None:
+    def template_path(self, template_id: str) -> Path:
         p = Path(template_id)
         if p.parent != bd.forms_dir() or p.suffix.lower() != ".docx":    # 양식 폴더 밖의 파일은 지우지 않는다
             raise ValueError(f"양식 폴더의 워드 양식만 지울 수 있어요 — {p.name}")
-        p.unlink(missing_ok=True)
+        return p
+
+    def remove_template(self, template_id: str) -> None:
+        self.template_path(template_id).unlink(missing_ok=True)
 
     def template_slots(self, template: Path) -> list[str]:
         """양식 안 빈칸({{…}}) 이름들, 문서에 나오는 순서대로. 데이터 값이 이 순서로 들어간다."""

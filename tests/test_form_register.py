@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 import web_api
-from DB import forms, storage
+from DB import accounts, forms, storage
 from Fuc.read_pipeline import read_pipeline as rp
 from service import DesktopService
 
@@ -21,6 +21,7 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr(web_api, "UPLOADS", tmp_path / "up")
     monkeypatch.setattr(rp, "ocr_items", lambda ocr, path: [
         {"text": "위임장", "x0": 40, "x1": 60, "y0": 10, "y1": 30, "cx": 50, "cy": 20, "score": 1.0}])
+    accounts.prepare()      # 양식을 바꾸면 변경 기록을 적는다
     svc = DesktopService.__new__(DesktopService)
     svc.engine = SimpleNamespace(get=lambda: (None, None, None))
     svc.status = lambda: {"models_ok": True}
