@@ -15,6 +15,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, reasonText, report, reviewCount, STATUS_LABEL, unreadText, type Doc, type Field, type PageImage } from "./api";
+import { shownCandidates } from "./candidates";
 import type { ReaderStore } from "./store";
 import { Status, type Go } from "./ui";
 
@@ -87,7 +88,7 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
   useEffect(() => {
     if (tooSoon()) card.current?.focus(); // 저절로 넘어온 칸: 키보드로 이어서 확인하게(누른 단추가 사라져 초점을 잃는다)
   }, []);
-  const candidates = isReview(f) ? (f.candidates ?? []).filter((c) => c && c !== f.value) : [];
+  const candidates = isReview(f) ? shownCandidates(f) : [];
 
   const decide = async (value: string, asWritten = false) => {
     if (busy || tooSoon()) return;

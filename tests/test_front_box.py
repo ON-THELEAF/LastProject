@@ -9,7 +9,7 @@ FRONT = Path(__file__).resolve().parents[1] / "Front"
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node가 없음")
-@pytest.mark.parametrize("check", ["box", "zoom", "api"])
+@pytest.mark.parametrize("check", ["box", "zoom", "api", "candidates"])
 def test_front_math(check):
     r = subprocess.run(["node", f"tests/{check}.check.ts"], cwd=FRONT, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
