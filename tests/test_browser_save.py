@@ -183,3 +183,15 @@ def test_crashed_reread_does_not_block_saving_forever(site, docs, monkeypatch):
         threading.Event().wait(0.02)
     assert [e["type"] for e in site.api.events][-1] == "finished"
     assert site("export_file", b)[1].startswith(b"PK")
+
+
+def test_screen_files_are_checked_for_a_new_build(site, tmp_path, monkeypatch):
+    """새로 빌드한 뒤에도 브라우저가 옛 index.html을 쓰지 않게 한다. API 답은 아예 저장하지 않는다(no-store)."""
+    (tmp_path / "index.html").write_text("화면", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    c = http.client.HTTPConnection("127.0.0.1", site.port, timeout=10)
+    c.request("GET", "/index.html")
+    r = c.getresponse()
+    assert r.status == 200 and r.headers.get_all("Cache-Control") == ["no-cache"]
+    c.close()
+    assert site("form_names")[0].headers.get_all("Cache-Control") == ["no-store"]

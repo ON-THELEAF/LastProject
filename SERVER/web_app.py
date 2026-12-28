@@ -49,6 +49,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def end_headers(self) -> None:
+        if self.command != "POST":      # 화면 파일: 새로 빌드한 화면이 바로 보이게 쓸 때마다 바뀌었는지 묻는다
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def _reply(self, body: dict | bytes, code: int = 200) -> None:
         """bytes면 엑셀 파일 내용, 아니면 JSON."""
         is_file = isinstance(body, bytes)
