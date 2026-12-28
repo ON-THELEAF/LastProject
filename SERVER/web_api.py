@@ -49,12 +49,20 @@ def _plain(path) -> Path:
     return Path(os.path.abspath(path))
 
 
+DROPPED = {"type": "dropped"}      # 되돌린 읽기의 소식. 화면은 모르는 종류를 넘긴다
+
+
 @dataclass
 class Inbox:
     """창 하나의 읽기 소식함."""
     events: list[dict] = field(default_factory=list)
     base: int = 0       # events 맨 앞의 번호. 화면이 받은 소식은 지우고 이 번호만 올린다
     polled: float = field(default_factory=time.monotonic)      # 화면이 마지막으로 물은 때
+
+
+class News(dict):
+    """소식 하나. of: 어느 작업의 소식인지(화면에는 보내지 않는다)."""
+    of: object = None
 
 
 class Result(NamedTuple):
@@ -160,11 +168,14 @@ class Api:
     def _run(self, job) -> int:
         job.used = self.used_names
         job.owner, job.left, job.started = _me(), len(job.groups), False      # left: 아직 끝나지 않은 문서 수, started: 차례가 왔는지
+        job.tag, job.dropped = object(), False      # 소식에 작업을 직접 달면 끝난 작업이 메모리에서 풀리지 않는다
         end = {"type": "finished", "ok": 0, "fail": 0}
 
         def add(e: dict, docs: int = 0) -> None:
             with self._turn:
-                self.inbox[job.owner].events.append(e)
+                news = News(DROPPED if job.dropped else e)
+                news.of = job.tag
+                self.inbox[job.owner].events.append(news)
                 job.left -= docs
                 if docs:        # 기다리는 창에 앞의 문서 수를 다시 알린다
                     self._turn.notify_all()
@@ -197,7 +208,21 @@ class Api:
             self.inbox.setdefault(job.owner, Inbox())
             threading.Thread(target=run, daemon=True).start()
             self.queue.append(job)      # 스레드가 시작된 뒤에: 시작하지 못한 작업이 줄을 막지 않게(스레드는 _turn을 기다린다)
+        if (jobs := caller.get().jobs) is not None:
+            jobs.append(job)
         return len(job.groups) + len(job.rejected)
+
+    def take_back(self, jobs: list) -> None:
+        """맡겼다고 답하지 못한 읽기를 되돌린다. 서버만 부른다. 화면은 모르는 작업이므로, 그 소식이 다음 읽기를 끝난 것으로 보이게 하지 않는다.
+        소식을 빼면 화면이 받은 번호와 어긋나므로 자리는 남긴다."""
+        tags = [j.tag for j in jobs]
+        with self._turn:
+            for job in jobs:
+                job.dropped = True
+                box = self.inbox.get(job.owner)
+                if box:
+                    box.events = [News(DROPPED) if getattr(e, "of", None) in tags else e for e in box.events]
+            self._cancel(jobs)
 
     def _wait_turn(self, job, add) -> None:
         """줄의 맨 앞이 될 때까지 기다린다. 취소된 작업은 모델을 쓰지 않으므로 기다리지 않는다."""

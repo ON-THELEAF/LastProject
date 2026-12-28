@@ -110,8 +110,17 @@ const postJson = async (name: string, body: object) => {
   if (new Blob([json]).size > MAX_JSON) throw new Error(`한 번에 보내는 내용이 너무 커요(${MAX_JSON / 2 ** 20}MB까지) — 문서를 나눠서 해 주세요`);
   return request(name, JSON_TYPE, json);
 };
+// 몸통을 받는 사이 로그아웃했으면 답도 오류도 버린다
+async function read<T>(body: Promise<T>): Promise<T> {
+  const from = WINDOW;
+  try {
+    return await body;
+  } finally {
+    if (from !== WINDOW) await never();
+  }
+}
 async function answer<T>(res: Response): Promise<T> {
-  const json = await res.json();
+  const json = await read(res.json());
   if ("error" in json) throw new Error(json.error);
   return json.ok as T;
 }
@@ -141,9 +150,9 @@ export async function endSession(): Promise<void> {
 // 파일 내용을 돌려주는 기능. 오류는 JSON으로 온다
 export async function callFile(name: string, body: object): Promise<Blob> {
   const res = await postJson(name, body);
-  if (res.headers.get("Content-Type")?.startsWith("application/json")) throw new Error((await res.json()).error);
+  if (res.headers.get("Content-Type")?.startsWith("application/json")) return answer(res);
   if (!res.ok) throw new Error(`서버 오류(${res.status})`);
-  return res.blob();
+  return read(res.blob());
 }
 
 // 서버(web_app.py MAX_UPLOAD)와 같은 한도. 넘는 파일을 보내면 서버가 읽지 않고 끊어 "연결되지 않았어요"로 보이므로 보내기 전에 본다

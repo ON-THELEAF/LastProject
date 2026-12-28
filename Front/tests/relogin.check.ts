@@ -112,6 +112,28 @@ assert.deepEqual([sent, told, asked], [[], false, 0]);
 assert.equal(await call("form_names"), 200);
 assert.equal(sent[0].user, "박직원");
 
+// 답의 몸통을 받는 사이 로그아웃해도 버린다
+{
+  const real = globalThis.fetch;
+  let finish: (() => void)[] = [];
+  const slowBody = (type: string) => new Response(new ReadableStream({ start: (c) => void finish.push(() => (c.enqueue(new TextEncoder().encode('{"error":"가짜"}')), c.close())) }), { headers: { "Content-Type": type } });
+  let type = "application/json";
+  globalThis.fetch = (async () => slowBody(type)) as typeof fetch;
+  told = false;
+  call("save_doc").then(tell, tell);
+  callFile("export_file", {}).then(tell, tell);
+  await settle();
+  type = "application/pdf";
+  callFile("export_file", {}).then(tell, tell);
+  await settle();
+  assert.equal(finish.length, 3);
+  renewWindow();
+  finish.forEach((f) => f());
+  await settle();
+  assert.equal(told, false);
+  globalThis.fetch = real;
+}
+
 // 새로 로그인한 사람의 세션이 끝나면 다시 묻는다
 cookie = "";
 const next = call("form_names");

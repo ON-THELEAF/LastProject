@@ -29,7 +29,8 @@ MAX_UPLOAD = 50 * 2**20      # 시험 문서 중 가장 큰 PDF 13.6MB, 휴대�
 MAX_JSON = 20 * 2**20      # 화면(api.ts)도 같은 값. 가장 큰 export_file은 쪽 글자 위치를 빼고 보낸다: 합성 200건이 최대 4.8MB(100쪽 빽빽), 빼지 않으면 10쪽×200건 26MB
 MAX_OPEN = 4 * 2**10      # 로그인하지 않은 사람도 보낼 수 있는 기능
 LEAVES_WORK = ("upload", "read_start", "reread")      # 답한 뒤에도 원본이나 읽기가 서버에 남는 기능
-NEED_LOGIN = {"error": "로그인이 필요해요", "login": True}
+NEED_LOGIN = {"error": "로그인이 필요해요", "login": True}      # 401은 실행하지 않았을 때만 준다: 화면이 다시 로그인한 뒤 같은 요청을 다시 보낸다
+TOO_LATE = {"error": "처리하는 사이에 로그인이 끝났어요 — 다시 해 주세요"}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EDGE_PATHS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -144,7 +145,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not account:
             return self._run(name, size)
         window = self.headers.get("X-BD-Window", "")
-        token = caller.set(Caller(account, window if re.fullmatch(r"[A-Za-z0-9]{1,40}", window) else ""))
+        token = caller.set(Caller(account, window if re.fullmatch(r"[A-Za-z0-9]{1,40}", window) else "", []))
         try:
             self._run(name, size)
         finally:
@@ -162,9 +163,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 run = getattr(self, f"on_{name}", None) or getattr(self.api, name)
                 result = run(**(json.loads(body or b"{}")))
             if name in LEAVES_WORK and self._logged_out():
-                self.api.cancel_all()
-                self._forget_uploads(caller.get().account.id)
-                return self._reply(NEED_LOGIN, 401)
+                if name == "upload":
+                    Path(result).unlink(missing_ok=True)
+                self.api.take_back(caller.get().jobs)
+                return self._reply(TOO_LATE)
         except ValueError as err:          # 엔진의 약속: 화면에 그대로 보여 줄 한국어 문구
             return self._reply({"error": str(err)})
         except Exception as err:
@@ -191,7 +193,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def on_login(self, login_id: str, password: str) -> dict:
         token = accounts.login(login_id, password)
-        self._end_session()      # 브라우저가 버릴 쿠키의 세션이 8시간 남지 않게
+        accounts.logout(self._token())      # 브라우저가 버릴 쿠키의 세션이 8시간 남지 않게. 앞사람의 원본과 읽기는 다시 로그인해 이어 가게 둔다
         self.new_cookie = f"bd_session={token}"
         return self._who(token)
 
@@ -202,19 +204,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return self.on_login(login_id, password)
 
     def on_logout(self) -> None:
-        self._end_session()
+        accounts.logout(self._token())
+        self._forget_uploads(caller.get().account.id)
         self.api.cancel_all()
         self.new_cookie = "bd_session=; Max-Age=0"
 
     def _logged_out(self) -> bool:
         """이 요청을 처리하는 사이에 로그아웃했는지. 요청이 온 때를 기준으로 본다: 그사이 8시간이 지난 것은 로그아웃이 아니다."""
         return accounts.session(self._token(), now=lambda: self.started) is None
-
-    def _end_session(self) -> None:
-        account = accounts.session(self._token())
-        accounts.logout(self._token())
-        if account:
-            self._forget_uploads(account.id)
 
     def _forget_uploads(self, account_id: int) -> None:
         """정리에 실패해도 로그인·로그아웃은 끝낸다. 남은 파일은 다음 로그아웃이나 프로그램을 끝낼 때 지운다."""

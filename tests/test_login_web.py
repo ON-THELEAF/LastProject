@@ -144,12 +144,16 @@ def test_logout_ends_session_and_removes_uploads(site):  # noqa: F811
     until(lambda: not up.exists())
 
 
-def test_logging_in_again_ends_the_replaced_session(site, staff):  # noqa: F811
-    """브라우저가 버린 쿠키의 세션이 남아 로그아웃해도 올린 파일이 지워지지 않는 일이 없게."""
+def test_logging_in_again_ends_only_the_replaced_session(site, staff):  # noqa: F811
+    """브라우저가 버린 쿠키의 세션이 남아 로그아웃해도 올린 파일이 지워지지 않는 일이 없게. 올린 파일은 지우지 않는다."""
     up = Path(site.api.save_upload("b", "a.png", b"x"))
     new = token_of(ask(site, "login", login_id="admin", password=PASSWORD)[0])
     assert ask(site, "form_names")[0].status == 401 and up.exists()
     ask(site, "login", new, login_id="staff", password=STAFF_PASSWORD)       # 다른 사람이 이어서 로그인
+    time.sleep(0.3)
+    assert ask(site, "form_names", new)[0].status == 401 and up.exists()      # 앞사람은 로그아웃한 것이 아니다: 다시 로그인해 이어서 한다
+    last = token_of(ask(site, "login", "", login_id="admin", password=PASSWORD)[0])
+    ask(site, "logout", last)
     until(lambda: not up.exists())
 
 
@@ -251,10 +255,24 @@ def reader(site, api, monkeypatch):  # noqa: F811
 NEED_LOGIN = (401, {"error": "로그인이 필요해요", "login": True})
 
 
+LATE = (200, {"error": "처리하는 사이에 로그인이 끝났어요 — 다시 해 주세요"})      # login 표시가 없다: 화면이 다시 보내지 않는다
+
+
+def prepare(api, name):
+    """read_start나 reread에 보낼 몸통. reread면 한 번 읽어 둔다."""
+    files = [api.save_upload("b", "a.png", b"x")]
+    if name == "read_start":
+        return {"files": files}
+    api.step.release()
+    api.read_start(files)
+    until(lambda: not api.queue)
+    return {"doc": next(e["doc"] for e in api.read_events()["events"] if e["type"] == "done") | {"doc_name": "가짜"}, "form": ""}
+
+
 def test_upload_finished_after_logout_is_removed(site):  # noqa: F811
     with half_sent(site, "upload", b"x" * 1000, **{"X-Batch": "late", "X-Name": "a.png"}) as finish:
         ask(site, "logout")
-        assert finish() == NEED_LOGIN
+        assert finish() == LATE
     until(lambda: not uploaded())
 
 
@@ -263,44 +281,77 @@ def test_late_upload_does_not_remove_files_of_the_next_login(site):  # noqa: F81
         ask(site, "logout")
         ask(site, "login", "", login_id="admin", password=PASSWORD)
         new = Path(site.api.save_upload("new", "b.png", b"x"))
-        assert finish() == NEED_LOGIN
+        assert finish() == LATE
+    assert uploaded() == [new]
+
+
+def test_late_upload_keeps_other_files_when_someone_else_logged_in(site, staff):  # noqa: F811
+    old = Path(site.api.save_upload("b", "a.png", b"x"))
+    with half_sent(site, "upload", b"x" * 1000, **{"X-Batch": "b", "X-Name": "b.png"}) as finish:
+        ask(site, "login", login_id="staff", password=STAFF_PASSWORD)
+        assert finish() == LATE
     time.sleep(0.3)
-    assert new.exists()
+    assert uploaded() == [old]
 
 
-@pytest.mark.parametrize("stays", [False, True], ids=["마지막 세션", "다른 세션이 있음"])
+@pytest.mark.parametrize("quick", [False, True], ids=["읽는 중", "이미 다 읽음"])
+@pytest.mark.parametrize("ends", ["같은 사람이 다시 로그인", "로그아웃", "다른 사람이 로그인"])
 @pytest.mark.parametrize("name", ["read_start", "reread"])
-def test_reading_started_after_logout_is_cancelled(reader, name, stays):
-    site, api = reader.site, reader.api
-    files = [api.save_upload("b", "a.png", b"x")]
-    if name == "reread":
-        api.step.release()
-        api.read_start(files)
-        until(lambda: not api.queue)
-        doc = next(e["doc"] for e in api.read_events()["events"] if e["type"] == "done") | {"doc_name": "가짜"}
-    if stays:
-        ask(site, "login", "", login_id="admin", password=PASSWORD)
-    body = json.dumps({"files": files} if name == "read_start" else {"doc": doc, "form": ""}).encode()
-    seen, real = [], api._run
+def test_reading_whose_session_ended_meanwhile_is_taken_back(reader, staff, monkeypatch, name, ends, quick):
+    """맡긴 뒤 답하기 전에 세션이 끝남. 401을 주면 화면이 다시 보내 두 번 읽고, 앞 작업의 소식이 두 번째 읽기를 끝난 것으로 보이게 한다."""
+    site, api, body = reader.site, reader.api, prepare(reader.api, name)
+    since, real, jobs = api.read_events()["next"], getattr(api, name), []
 
-    def run(job):
-        n = real(job)
-        seen.append(job)
-        return n
-    api._run = run
-    with half_sent(site, name, body, **{"X-BD-Window": "w9"}) as finish:
-        if not stays:
-            api.forget_uploads = lambda *a: None      # 원본이 먼저 지워져 읽기가 시작도 못 하면 볼 것이 없다
-        ask(site, "logout")
-        if not stays:
-            del api.forget_uploads
-        assert finish() == NEED_LOGIN
+    def slow(**k):
+        out = real(**k)
+        jobs.append(api.queue[-1])
+        if quick:
+            api.step.release()
+            until(lambda: not api.queue)
+        if ends == "로그아웃":
+            ask(site, "logout")
+        else:
+            login_id, password = ("admin", PASSWORD) if ends.startswith("같은") else ("staff", STAFF_PASSWORD)
+            ask(site, "login", login_id=login_id, password=password)
+        return out
+    with monkeypatch.context() as m:
+        m.setattr(api, name, slow)
+        r, answer = ask(site, name, **body)
+    assert r.status == 200 and "로그인이 끝났어요" in answer["error"] and "login" not in answer
     until(lambda: not api.queue)
-    assert seen and seen[0].cancelled
-    if stays:
-        assert Path(files[0]).exists()
-    else:
-        until(lambda: not uploaded())
+    assert quick or jobs[0].cancelled
+    if ends == "로그아웃":
+        return until(lambda: not uploaded())
+    assert Path(body.get("files", body.get("doc", {}).get("files"))[0]).exists()       # 다시 로그인해 이어서 쓴다
+    new = token_of(ask(site, "login", "", login_id="admin", password=PASSWORD)[0])
+    assert ask(site, name, new, **body)[1] == {"ok": 1}
+    api.step.release()
+    until(lambda: not api.queue)
+    got = ask(site, "read_events", new, since=since)[1]["ok"]
+    kinds = [e["type"] for e in got["events"]]
+    assert not got["gone"] and kinds.count("done") == kinds.count("finished") == 1 and kinds[-1] == "finished"
+
+
+def test_taking_back_leaves_the_earlier_reading_of_the_window(reader, monkeypatch):
+    site, api = reader.site, reader.api
+    first = prepare(api, "read_start")
+    ask(site, "read_start", **first)
+    until(lambda: api.seen)
+    real, new = api.read_start, []
+
+    def slow(**k):
+        out = real(**k)
+        new.append(token_of(ask(site, "login", login_id="admin", password=PASSWORD)[0]))
+        return out
+    monkeypatch.setattr(api, "read_start", slow)
+    second = [api.save_upload("c", "b.png", b"x")]
+    assert "error" in ask(site, "read_start", files=second)[1]
+    until(lambda: len(api.queue) == 1)
+    api.step.release()
+    until(lambda: not api.queue)
+    events = ask(site, "read_events", new[0], since=0)[1]["ok"]["events"]
+    assert [e["doc"]["files"] for e in events if e["type"] == "done"] == [first["files"]]
+    assert [e["type"] for e in events].count("finished") == 1
 
 
 def test_session_that_runs_out_during_a_request_is_not_a_logout(site):  # noqa: F811

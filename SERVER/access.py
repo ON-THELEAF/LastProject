@@ -8,6 +8,7 @@ from DB.accounts import Account
 class Caller(NamedTuple):
     account: Account
     window: str
+    jobs: list | None = None      # 이 요청이 맡긴 읽기(ReadJob). 답하기 전에 로그아웃했으면 서버가 되돌린다
 
 
 caller: ContextVar[Caller] = ContextVar("caller")      # 기본값 없음: 정하지 않고 쓰면 조용히 통과하지 않고 LookupError

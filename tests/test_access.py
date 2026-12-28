@@ -11,7 +11,7 @@ from test_browser_save import site  # noqa: F401
 def test_every_public_function_has_a_level():
     public = {n for n, f in vars(web_api.Api).items() if not n.startswith("_") and callable(f)}
     ours = {"upload", "session", "login", "first_admin", "logout"}      # 쿠키나 머리글이 필요해 web_app이 처리한다
-    assert public - {"save_upload", "forget_uploads"} | ours == set(ACCESS)      # forget_uploads는 서버만 부른다
+    assert public - {"save_upload", "forget_uploads", "take_back"} | ours == set(ACCESS)      # forget_uploads와 take_back은 서버만 부른다
 
 
 def test_who_can_call_what():
@@ -21,7 +21,7 @@ def test_who_can_call_what():
     assert {n for n, who in ACCESS.items() if who == "open"} == {"session", "login", "first_admin"}
 
 
-@pytest.mark.parametrize("name", ["undo", "save_upload", "forget_uploads"])
+@pytest.mark.parametrize("name", ["undo", "save_upload", "forget_uploads", "take_back"])
 def test_functions_not_in_the_table_are_404(site, name):
     r, data = site(name, {"field": {}, "batch": "b", "name": "a", "data": ""})
     assert r.status == 404 and "없는 기능" in data.decode("utf-8")
@@ -43,4 +43,4 @@ def test_caller_is_set_for_the_request_only(site, monkeypatch, header, window):
         if len(after) == 2:
             break
         web_app.threading.Event().wait(0.02)
-    assert seen == [Caller(ME, window)] and after == [None, None]
+    assert seen == [Caller(ME, window, [])] and after == [None, None]
