@@ -2,7 +2,7 @@
 
 브라우저는 파일 경로를 모르므로 파일은 /api/upload 로 내용을 보내 이 PC의 작업 폴더에 둔 뒤 그 경로를 쓴다.
 내보낸 엑셀은 내용(bytes)만 돌려주고 브라우저가 저장한다(결정 89).
-공개 메서드는 모두 화면에서 부를 수 있다. 화면이 보낸 경로는 _uploaded·_check_result_path로 확인한 뒤에만 연다(결정 96).
+화면은 access.ACCESS 표에 있는 이름만 부를 수 있다(새 공개 메서드는 표에도 적는다). 화면이 보낸 경로는 _uploaded·_check_result_path로 확인한 뒤에만 연다(결정 96).
 """
 import base64
 import html
@@ -66,7 +66,7 @@ class Api:
 
     # ── 상태 ──
     def status(self) -> dict:
-        return {**self.svc.status(), "out_dir": str(self.svc.default_out_dir())}
+        return self.svc.status()
 
     # ── 문서 읽기 ──
     def preview_groups(self, files: list[str]) -> list[list[str]]:
@@ -148,9 +148,6 @@ class Api:
 
     def decide_all(self, doc: dict) -> dict:
         return self.svc.decide_all(doc)
-
-    def undo(self, field: dict) -> dict:
-        return self.svc.undo(field)
 
     def parse_value(self, kind: str, value: str) -> dict:
         clean, err = self.svc.parse_value(kind, value)

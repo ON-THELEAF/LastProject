@@ -1,6 +1,6 @@
 """BridgeDocs 웹 화면: Front/dist/를 이 PC 안(127.0.0.1)에서만 열고 Edge 앱 창으로 띄운다. 창을 닫으면 끝난다.
 
-화면의 버튼은 /api/<이름>(web_api.Api의 메서드)을 부른다. 다른 사이트가 이 서버를 부르지 못하게
+화면의 버튼은 /api/<이름>(web_api.Api의 메서드 중 access.ACCESS에 있는 것)을 부른다. 다른 사이트가 이 서버를 부르지 못하게
 Host가 127.0.0.1인지와 화면만 붙이는 X-BD 머리글을 확인한다(머리글이 붙은 다른 출처 요청은 브라우저가 막음).
 """
 import functools
@@ -19,6 +19,8 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]   # 프로젝트 맨 위
 DIST = ROOT / "Front" / "dist"
 sys.path[:0] = [str(ROOT), str(ROOT / "SERVER"), str(ROOT / "Fuc")]   # DB·Fuc 폴더, 서버 파일, 엔진(import bridgedocs)
+from access import ACCESS, LOCAL, Caller, caller  # noqa: E402
+
 MAX_UPLOAD = 50 * 2**20      # 시험 문서 중 가장 큰 PDF 13.6MB, 휴대폰 사진 12.7MB
 MAX_JSON = 20 * 2**20      # 화면(api.ts)도 같은 값. 가장 큰 export_file은 쪽 글자 위치를 빼고 보낸다: 합성 200건이 최대 4.8MB(100쪽 빽빽), 빼지 않으면 10쪽×200건 26MB
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -112,12 +114,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if host != "127.0.0.1" or self.headers.get("X-BD") != "1" or not self.path.startswith("/api/") or not self.api:
             return self._refuse({"error": "허용하지 않는 요청"}, 403)
         name = self.path[5:].split("?")[0]
-        fn = None if name.startswith("_") else getattr(self.api, name, None)
-        if name != "upload" and not callable(fn):
+        if name not in ACCESS:
             return self._refuse({"error": f"없는 기능 — {name}"}, 404)
         size = self._length(name)
         if size is None:
             return
+        window = self.headers.get("X-BD-Window", "")
+        token = caller.set(Caller(LOCAL, window if re.fullmatch(r"[A-Za-z0-9]{1,40}", window) else ""))
+        try:
+            self._run(name, size)
+        finally:
+            caller.reset(token)
+
+    def _run(self, name: str, size: int) -> None:
+        """부른 사람이 정해진 뒤: 몸통을 읽고 실행해 답한다."""
         body = self._read(size)
         if body is None:
             return
@@ -125,7 +135,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if name == "upload":
                 result = self.api.save_upload(self.headers.get("X-Batch", ""), unquote(self.headers.get("X-Name", "")), body)
             else:
-                result = fn(**(json.loads(body or b"{}")))
+                result = getattr(self.api, name)(**(json.loads(body or b"{}")))
         except ValueError as err:          # 엔진의 약속: 화면에 그대로 보여 줄 한국어 문구
             return self._reply({"error": str(err)})
         except Exception as err:
