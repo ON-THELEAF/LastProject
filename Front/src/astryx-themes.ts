@@ -38,8 +38,8 @@ export const theme = defineTheme({
         "--color-text-secondary": "#d3dde6",
         "--color-neutral": "#ffffff26",
         "--color-overlay-hover": "#ffffff1a",
-        "--color-success": "#7fd08a",
-        "--color-error": "#ff9c8f",
+        "--color-icon-success": "#7fd08a",
+        "--color-icon-error": "#ff9c8f",
       },
     },
     button: {
