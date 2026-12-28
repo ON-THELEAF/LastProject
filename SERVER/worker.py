@@ -47,6 +47,12 @@ def _free_gpu() -> None:
         pass
 
 
+def write_result(target: Path, r: dict) -> dict:
+    """결과를 저장하고, 화면에 알릴 결과를 돌려준다."""
+    target.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
+    return r
+
+
 class ReadJob(QObject):
     progress = Signal(str)
     doc_done = Signal(dict)
@@ -66,7 +72,7 @@ class ReadJob(QObject):
         self.engine = engine
         self.process = process or bd.process_document
         self.form = form        # 직원이 고른 양식(None이면 판별)
-        self.extra: dict = {}   # 결과에 덧붙일 것(다시 읽기의 변경 기록)
+        self.save = write_result      # 다시 읽기는 변경 기록과 함께 저장하는 것으로 바꾼다
         self.target = None      # 다시 읽기: 이 결과 JSON에 덮어쓴다
         self.current: list = []  # 지금 읽는 문서의 파일들
         self.skip: set[str] = set()     # 읽지 않고 넘어갈 문서(첫 파일 경로)
@@ -142,7 +148,6 @@ class ReadJob(QObject):
             if first in self.skip:
                 self.skipped.emit([str(p) for p in paths])
                 continue
-            r = {**r, **self.extra}
             name, n = stem, 1
             # 이름이 같은 다른 문서(전에 켰을 때 읽은 것도)의 결과와 확인 기록을 덮어쓰지 않게(결정 96)
             while not self.target and (name in self.used or (self.out_dir / f"{name}.json").exists()):
@@ -152,7 +157,10 @@ class ReadJob(QObject):
             target = Path(self.target or self.out_dir / f"{name}.json")
             try:
                 self.out_dir.mkdir(parents=True, exist_ok=True)
-                target.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
+                r = self.save(target, r)
+            except ValueError as err:
+                self._fail(stem, str(err))
+                continue
             except OSError as err:  # 디스크 가득 참·읽기 전용 폴더·긴 경로 등
                 self._fail(stem, f"결과를 저장할 수 없음 — {self.out_dir} ({err.strerror or err})")
                 continue

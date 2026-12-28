@@ -190,9 +190,9 @@ class DesktopService:
                 for n, f in storage.custom_forms().items()]
 
     @staticmethod
-    def save_doc(doc: dict) -> None:
+    def save_doc(doc: dict, change=None, old: bytes | None = None) -> None:
         """확인 중인 문서(사용자가 확정·고친 값 포함)를 읽을 때 만든 JSON에 다시 저장한다(다른 문서로 넘어갈 때 자동 저장)."""
-        storage.save_result(doc)
+        storage.save_result(doc, change, old)
 
     def page_images(self, doc: dict, width: int = 900) -> list[dict]:
         """쪽 이미지: [{"src": base64 JPEG(가로 width), "w": 원래 가로, "h": 원래 세로}]. 칸의 line_box는 원래 크기 좌표.

@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 import uuid
@@ -25,7 +26,7 @@ from PySide6.QtCore import Qt
 
 from Fuc.redact.redact import check_mask, copy_name
 from Fuc.view.view import image_payload
-from DB import accounts, audit, storage
+from DB import accounts, audit, result_log, storage
 from access import caller
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ def _plain(path) -> Path:
     return Path(os.path.abspath(path))
 
 
+REREAD = "양식 바꿔 다시 읽기"
 DROPPED = {"type": "dropped"}      # 되돌린 읽기의 소식. 화면은 모르는 종류를 넘긴다
 
 
@@ -94,6 +96,7 @@ class Api:
         self.shelf: dict[int, int] = {}       # 계정마다 지금 올린 파일을 두는 자리의 번호. 지울 때 올려, 다시 로그인해 올린 것과 섞이지 않게 한다
         self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
         self._forms = threading.Lock()        # 양식은 한 번에 하나만 바꾼다: 기록에 적은 이름과 칸이 실제로 바뀐 것과 같게
+        self._saving = threading.Lock()       # 있던 결과 JSON은 한 번에 하나만 읽고 고쳐 쓴다. DB 쓰기보다 먼저 잡는다
         # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
         shutil.rmtree(UPLOADS, ignore_errors=True)
 
@@ -168,18 +171,39 @@ class Api:
         """확인 화면에서 양식을 바꿔 다시 읽는다(결정 42). form="": 양식 없음(AI로 읽기). 결과는 같은 JSON에 덮어쓴다."""
         if form and form not in self.svc.custom_types():
             raise ValueError(f"'{form}' 양식이 없어요")
-        self._check_result_path(doc)
+        result, who = self._check_result_path(doc), caller.get().account
         self._uploaded(doc["files"])
         ok, bad = self.svc._check_read(doc["files"])
         if bad:
             raise ValueError("원본 파일이 없어 다시 읽을 수 없어요 — 파일을 다시 넣어 주세요")
         job = self.svc._make_job(ok, self.svc.default_out_dir(), False, form)
         job.groups, job.target = [ok], doc["json_path"]
+        with self._saving:
+            old, _ = storage.read_result(Path(job.target))
+        past, _ = result_log.stamp(old, doc, who)
         # 다시 읽으면 칸이 새로 만들어지므로, 앞서 직원이 확정·수정한 기록은 문서 기록에 옮겨 둔다(FEAT-037)
-        job.extra = {"history": [*doc.get("history", []), {
-            "at": datetime.now().isoformat(timespec="seconds"), "action": "양식 바꿔 다시 읽기", "before": doc["doc_name"], "after": form or "양식 없음",
-            "fields": [{"label": f["label"], "history": f["history"]} for f in doc["fields"] if f.get("history")]}]}
+        entry = {"at": datetime.now().isoformat(timespec="seconds"), "by": who.name, "action": REREAD,
+                 "before": (old or {}).get("doc_name") or doc["doc_name"], "after": form or "양식 없음",
+                 "fields": [{"label": f["label"], "history": f["history"]} for f in past["fields"] if f.get("history")]}
+        name = result_log.form_name(old or doc)
+        # 읽기 스레드에는 부른 사람이 없어 여기서 정해 둔다. 취소하거나 실패한 읽기는 기록하지 않게 저장할 때 적는다
+        job.save = lambda target, r: self._save_reread(target, r, entry, result.id, lambda: self._change(
+            who, "결과 값", REREAD, name, name, entry["after"], result_id=result.id))
         return self._run(job)
+
+    def _save_reread(self, target: Path, r: dict, entry: dict, result_id: str, change) -> dict:
+        """다시 읽은 결과를 기록과 함께 저장한다. 못 하면 ValueError이고 앞의 결과가 그대로 남는다."""
+        if r.get("error"):
+            return r
+        try:
+            with self._saving:
+                old, data = storage.read_result(target)
+                r = {**r, "history": [*(old or {}).get("history", []), entry], "result_id": result_id}
+                storage.save_result({**r, "json_path": str(target)}, change(), data)
+        except sqlite3.Error as err:
+            log.error("다시 읽은 결과의 변경 기록을 저장하지 못했어요(%s)", type(err).__name__)
+            raise ValueError(f"{accounts.db_path().name} 파일을 읽거나 쓰지 못했어요 — 잠시 뒤 다시 해 보세요") from err
+        return r
 
     def form_names(self) -> list[str]:
         return list(self.svc.custom_types())
@@ -334,7 +358,7 @@ class Api:
     def save_unpicked(self, off: dict) -> None:
         self.svc.save_unpicked(off)
 
-    def _check_result_path(self, doc: dict) -> None:
+    def _check_result_path(self, doc: dict) -> Result:
         """화면이 보낸 저장 자리가 결과 폴더의 JSON이고 이 직원이 읽은 결과일 때만 쓴다(다른 파일이나 남의 결과를 망가뜨리지 않게)."""
         p = _plain(doc["json_path"])
         if p.parent != _plain(self.svc.default_out_dir()) or p.suffix != ".json":
@@ -342,11 +366,17 @@ class Api:
         result = self.results.get(doc["json_path"])
         if result is None or result.owner != _me()[0]:      # 없는 것과 남의 것을 같은 문구로: 남의 결과가 있는지 알리지 않는다
             raise ValueError("이 계정으로 읽은 문서가 아니에요 — 문서를 다시 넣어 읽어 주세요")
+        return result
 
     def save_doc(self, doc: dict) -> None:
-        self._check_result_path(doc)
+        """누가·언제는 서버가 적는다(FEAT-037). 값이나 상태가 바뀌지 않은 저장은 기록하지 않는다."""
+        result, who = self._check_result_path(doc), caller.get().account
         self._uploaded(doc["files"])        # 남의 원본 경로가 내 결과에 적혀 남지 않게
-        self.svc.save_doc(doc)
+        with self._saving:
+            old, data = storage.read_result(Path(doc["json_path"]))
+            doc, changes = result_log.stamp(old, doc, who)
+            change = self._change(who, "결과 값", *result_log.summary(old or doc, changes), result_id=result.id) if changes else None
+            self.svc.save_doc({**doc, "result_id": result.id}, change, data)
 
     # ── 양식 등록(FEAT-038·SPEC-020). 등록·삭제는 관리자만(access.ACCESS) ──
     @staticmethod
@@ -391,14 +421,18 @@ class Api:
     def form_list(self) -> list[dict]:
         return self.svc.form_list()
 
-    @contextmanager
     def _form_change(self, action: str, target: str, before: str = "", after: str = ""):
-        """기록을 넣고 양식을 바꾼 뒤 기록을 저장한다. 안에서는 바꾼 뒤 되돌리는 함수를 받은 목록에 넣는다: 기록을 저장하지 못하면 부른다.
-        _forms를 잡고 부른다.
-        shortcut: 바꾼 뒤 저장하기 전에 PC가 꺼지면 기록 없이 양식만 바뀐다, 막으려면 양식도 DB에 둔다."""
+        """양식을 바꾸는 _change. _forms를 잡고 부른다."""
+        return self._change(caller.get().account, "양식", action, target, before, after, admin=True)
+
+    @contextmanager
+    def _change(self, *row, **more):
+        """기록(audit.logged에 줄 것)을 넣고 파일을 바꾼 뒤 기록을 저장한다. 안에서는 바꾼 뒤 되돌리는 함수를 받은 목록에 넣는다: 기록을 저장하지 못하면 부른다.
+        그 파일의 잠금(_forms·_saving)을 잡고 부른다: 되돌리기가 그사이의 다른 저장을 덮어쓰지 않게.
+        shortcut: 바꾼 뒤 저장하기 전에 PC가 꺼지면 기록 없이 파일만 바뀐다, 막으려면 양식과 결과도 DB에 둔다."""
         undo = []
         try:
-            with audit.logged(caller.get().account, "양식", action, target, before, after, admin=True):
+            with audit.logged(*row, **more):
                 yield undo
         except BaseException:
             for put_back in undo:

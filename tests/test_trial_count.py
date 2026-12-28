@@ -6,7 +6,7 @@ import threading
 import pytest
 
 import web_api
-from DB import storage
+from DB import accounts, storage
 from service import DesktopService
 
 A, B = "시험 양식", "다른 양식"
@@ -21,6 +21,7 @@ class Office:
         svc = DesktopService.__new__(DesktopService)
         svc.default_out_dir = lambda: self.out
         self.api = web_api.Api(svc)
+        accounts.prepare()      # 값을 바꾼 저장은 변경 기록에 남는다
         for name in (A, B):
             storage.save_custom_type(name, ["성명", "주소"], trial=True)
 

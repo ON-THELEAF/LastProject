@@ -1,9 +1,11 @@
 """확인 화면의 확정·내보내기 표·주소 띄어쓰기(결정 71~73), 양식 바꿔 읽기·취소·묶음(결정 74)."""
+import json
 import threading
 from pathlib import Path
 
 import pytest
 
+from DB import accounts
 from Fuc.export import export
 from Fuc.hallucination_check.verify import decide
 from Fuc.read_pipeline import read_pipeline as rp
@@ -195,10 +197,13 @@ def test_cancel_current_only_keeps_reading_the_queue(api):
 
 
 def test_reread_uses_chosen_form_and_same_result_file(api):
+    accounts.prepare()
     api.read_start([api.put("a.png")])
     finish(api)
     doc = next(e["doc"] for e in api.read_events()["events"] if e["type"] == "done")
-    doc["doc_name"], doc["fields"] = "을", [export.decide(F("성명", "김하늘", kind="name"), "김하늘", "confirmed")]
+    doc["doc_name"], doc["fields"] = "을", [F("성명", "김하늘", kind="name")]
+    Path(doc["json_path"]).write_text(json.dumps(doc), encoding="utf-8")
+    doc["fields"] = [export.decide(doc["fields"][0], "김하늘", "confirmed")]
     api.reread(doc, "갑")
     finish(api, 2)
     docs = [e["doc"] for e in api.read_events()["events"] if e["type"] == "done"]

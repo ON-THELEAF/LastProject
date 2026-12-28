@@ -81,6 +81,7 @@ def test_reader_can_save_after_logging_in_again(site):
 
 
 def test_reread_keeps_the_owner_and_id(site):
+    accounts.prepare()
     path = site.gap["json_path"]
     before = dict(site.api.results)
     assert before[path].owner == 1 and before[path].id != before[site.eul["json_path"]].id

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import threading
+from contextlib import AbstractContextManager, nullcontext, suppress
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]   # 프로젝트 맨 위
@@ -92,7 +93,7 @@ def _write(data, p=None):
 
 
 def put_back(path, data):
-    """워드 양식 파일을 바꾸기 전 내용으로 되돌린다. data가 None이면 없던 파일이라 지운다."""
+    """워드 양식이나 결과 파일을 바꾸기 전 내용으로 되돌린다. data가 None이면 없던 파일이라 지운다."""
     if data is None:
         path.unlink(missing_ok=True)
         return
@@ -170,18 +171,39 @@ def forms_dir():
     return Path(os.environ["BD_FORMS"]) if os.environ.get("BD_FORMS") else None
 
 
-def save_result(doc):
-    """확인 중인 문서(사용자가 확정·고친 값 포함)를 읽을 때 만든 결과 JSON(json_path)에 다시 저장한다."""
+def read_result(path: Path) -> tuple[dict | None, bytes | None]:
+    """결과 JSON → (문서, 파일 내용). 파일이 없으면 (None, None), 깨졌으면 (None, 파일 내용)."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return None, None
+    except OSError as err:      # 앞의 기록을 모른 채 덮어쓰지 않는다
+        raise ValueError(f"저장된 결과를 읽을 수 없음 — {path.parent} ({err.strerror})") from err
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        doc = None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("fields"), list) else None, data
+
+
+def save_result(doc: dict, change: AbstractContextManager | None = None, old: bytes | None = None) -> None:
+    """확인 중인 문서(사용자가 확정·고친 값 포함)를 읽을 때 만든 결과 JSON(json_path)에 다시 저장한다.
+    change: 변경 기록과 함께 저장할 때, 파일을 바꿔 끼우는 동안만 연다(web_api._change). old: 그때 되돌릴 파일 내용."""
     path = doc.get("json_path")
     if not path:
         return
     p = Path(path)
+    tmp = p.with_suffix(".tmp")
     try:
-        tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps({k: v for k, v in doc.items() if k != "json_path"}, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(p)
-    except OSError as err:
-        raise ValueError(f"확인한 내용을 저장할 수 없음 — {p} ({err.strerror or err})") from err
+        with change or nullcontext([]) as undo:
+            tmp.replace(p)
+            undo.append(lambda: put_back(p, old))
+    except OSError as err:      # 파일 이름에는 사람 이름이 들어갈 수 있어 폴더만 알린다
+        raise ValueError(f"확인한 내용을 저장할 수 없음 — {p.parent} ({err.strerror})") from err
+    finally:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)      # 저장하지 못한 값이 임시 파일로 남지 않게
 
 
 # 함수 안에서만 쓰는 다른 기능의 이름: 맨 아래에서 불러온다(서로 부르는 기능끼리 순환해도 됨)
