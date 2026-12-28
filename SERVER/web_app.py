@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 from urllib.parse import unquote
@@ -26,6 +27,8 @@ from DB import accounts  # noqa: E402
 MAX_UPLOAD = 50 * 2**20      # 시험 문서 중 가장 큰 PDF 13.6MB, 휴대폰 사진 12.7MB
 MAX_JSON = 20 * 2**20      # 화면(api.ts)도 같은 값. 가장 큰 export_file은 쪽 글자 위치를 빼고 보낸다: 합성 200건이 최대 4.8MB(100쪽 빽빽), 빼지 않으면 10쪽×200건 26MB
 MAX_OPEN = 4 * 2**10      # 로그인하지 않은 사람도 보낼 수 있는 기능
+LEAVES_WORK = ("upload", "read_start", "reread")      # 답한 뒤에도 원본이나 읽기가 서버에 남는 기능
+NEED_LOGIN = {"error": "로그인이 필요해요", "login": True}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EDGE_PATHS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -123,7 +126,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         name = self.path[5:].split("?")[0]
         if name not in ACCESS:
             return self._refuse({"error": f"없는 기능 — {name}"}, 404)
-        account = None
+        account, self.started = None, time.time()
         if ACCESS[name] != "open":
             try:
                 account = accounts.session(self._token())
@@ -131,7 +134,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 traceback.print_exc()
                 return self._refuse({"error": "계정 파일을 읽지 못했어요 — 잠시 뒤 다시 해 보세요"}, 500)
             if not account:
-                return self._refuse({"error": "로그인이 필요해요", "login": True}, 401)
+                return self._refuse(NEED_LOGIN, 401)
             if ACCESS[name] == "admin" and account.role != "admin":
                 return self._refuse({"error": "관리자만 할 수 있어요"}, 403)
         size = self._length(name)
@@ -157,6 +160,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             else:
                 run = getattr(self, f"on_{name}", None) or getattr(self.api, name)
                 result = run(**(json.loads(body or b"{}")))
+            if name in LEAVES_WORK and self._logged_out():
+                self.api.cancel_all()
+                self._forget_uploads(caller.get().account.id)
+                return self._reply(NEED_LOGIN, 401)
         except ValueError as err:          # 엔진의 약속: 화면에 그대로 보여 줄 한국어 문구
             return self._reply({"error": str(err)})
         except Exception as err:
@@ -198,11 +205,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.api.cancel_all()
         self.new_cookie = "bd_session=; Max-Age=0"
 
+    def _logged_out(self) -> bool:
+        """이 요청을 처리하는 사이에 로그아웃했는지. 요청이 온 때를 기준으로 본다: 그사이 8시간이 지난 것은 로그아웃이 아니다."""
+        return accounts.session(self._token(), now=lambda: self.started) is None
+
     def _end_session(self) -> None:
         account = accounts.session(self._token())
         accounts.logout(self._token())
         if account:
-            self.api.forget_uploads(account.id)
+            self._forget_uploads(account.id)
+
+    def _forget_uploads(self, account_id: int) -> None:
+        """정리에 실패해도 로그인·로그아웃은 끝낸다. 남은 파일은 다음 로그아웃이나 프로그램을 끝낼 때 지운다."""
+        try:
+            self.api.forget_uploads(account_id)
+        except Exception:
+            traceback.print_exc()
 
 
 def start_server(api=None):

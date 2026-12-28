@@ -10,7 +10,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Text } from "@astryxdesign/core/Text";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, DATA_EXT, report, type Doc, type PageImage, type Template } from "./api";
+import { call, DATA_EXT, isUploading, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
 import { ExportPage } from "./export";
 import { FormList } from "./forms";
@@ -92,17 +92,28 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
   }, []);
 
   const [asking, setAsking] = useState(false); // 로그아웃하면 화면의 문서가 사라진다고 묻는 중
+  const [unsaved, setUnsaved] = useState(""); // 저장하지 못한 이유. 있으면 [로그아웃]이 저장하지 않고 나간다
   const [loggingOut, setLoggingOut] = useState(false);
+  const stopAsking = () => {
+    setAsking(false);
+    setUnsaved("");
+  };
   const logout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
     try {
-      await store.saved(); // 방금 누른 판정이 저장되기 전에 세션이 끝나지 않게
+      // 방금 누른 판정이 저장되기 전에 세션이 끝나지 않게
+      const reason = unsaved ? "" : await store.saved().then(() => "", (err) => (err instanceof Error ? err.message : String(err)));
+      if (reason) {
+        setUnsaved(reason);
+        setAsking(true);
+        return setLoggingOut(false);
+      }
       await call("logout");
       onLogout();
     } catch (err) {
       setLoggingOut(false);
-      setAsking(false);
+      stopAsking();
       report(err);
     }
   };
@@ -134,7 +145,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
               <VStack maxWidth={200}>
                 <Text maxLines={1}>{`${user.name} (${user.role === "admin" ? "관리자" : "직원"})`}</Text>
               </VStack>
-              <Button label="로그아웃" size="sm" isLoading={loggingOut} onClick={() => (dirty.current || hasWork.current ? setAsking(true) : logout())} />
+              <Button label="로그아웃" size="sm" isLoading={loggingOut} onClick={() => (dirty.current || hasWork.current || store.waiting.length || isUploading() ? setAsking(true) : logout())} />
               <Status variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />
             </HStack>
           }
@@ -190,10 +201,14 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
       />
       <AlertDialog
         isOpen={asking}
-        onOpenChange={setAsking}
-        title="로그아웃할까요?"
-        description="화면의 문서와 등록하던 양식이 사라지고 다시 열 수 없어요. 읽는 중인 문서는 멈춰요. 엑셀로 저장하지 않은 문서가 있으면 먼저 저장하세요."
-        actionLabel="로그아웃"
+        onOpenChange={(open) => !open && stopAsking()}
+        title={unsaved ? "저장하지 못한 문서가 있어요" : "로그아웃할까요?"}
+        description={
+          unsaved
+            ? `${unsaved}. 지금 로그아웃하면 마지막에 확인한 값이 저장되지 않아요. [취소]를 누르고 다시 로그아웃하면 한 번 더 저장해요.`
+            : "화면의 문서와 올린 파일, 등록하던 양식이 사라지고 다시 열 수 없어요. 읽거나 올리는 중인 파일은 멈춰요. 엑셀로 저장하지 않은 문서가 있으면 먼저 저장하세요."
+        }
+        actionLabel={unsaved ? "저장하지 않고 로그아웃" : "로그아웃"}
         cancelLabel="취소"
         isActionLoading={loggingOut}
         onAction={logout}

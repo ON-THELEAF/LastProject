@@ -28,6 +28,17 @@ export function useReaderStore() {
   const starting = useRef(false);
   const latest = useRef<Doc[]>([]); // 연달아 눌러도 앞의 판정을 덮어쓰지 않게 늘 최신 문서에서 고친다
   const saving = useRef<Promise<unknown>>(Promise.resolve()); // 저장은 누른 순서대로
+  const unsaved = useRef(new Set<string>()); // 마지막 저장이 실패한 문서(json_path)
+  const save = async (doc: Doc) => {
+    unsaved.current.add(doc.json_path);
+    await call("save_doc", { doc });
+    unsaved.current.delete(doc.json_path);
+  };
+  // 맡긴 저장이 모두 끝나면. 실패한 문서는 지금 값으로 한 번 더 저장해 보고, 그래도 안 되면 그 이유로 실패한다
+  const saved = async () => {
+    await saving.current;
+    for (const doc of latest.current.filter((d) => unsaved.current.has(d.json_path))) await save(doc);
+  };
 
   const update = (next: Doc[]) => {
     latest.current = next;
@@ -197,7 +208,7 @@ export function useReaderStore() {
   const change = (json_path: string, fn: (d: Doc) => Doc) => {
     const next = fn(latest.current.find((d) => d.json_path === json_path)!);
     update(latest.current.map((d) => (d.json_path === json_path ? next : d)));
-    saving.current = saving.current.then(() => call("save_doc", { doc: next })).catch(report);
+    saving.current = saving.current.then(() => save(next)).catch(report);
     return next;
   };
   const setField = (json_path: string, field: Field) =>
@@ -240,7 +251,7 @@ export function useReaderStore() {
     cancel: () => call("cancel_all").catch(report),
     cancelOne: (path: string) => call("cancel_current", { path }).catch(report),
     loadImages,
-    saved: () => saving.current, // 맡긴 저장이 모두 끝나면
+    saved,
     setField,
     setDoc: (doc: Doc) => change(doc.json_path, () => doc),
     pick,

@@ -90,10 +90,13 @@ export const MAX_UPLOAD = 50 * 2 ** 20;
 export const TOO_BIG = "파일이 너무 커요(50MB까지 넣을 수 있어요)";
 
 // 브라우저는 파일 경로를 모르므로 내용을 이 PC의 작업 폴더로 보내고 그 경로를 받는다.
+let uploading = 0;
+export const isUploading = () => uploading > 0;
 export async function upload(files: File[]): Promise<Uploaded[]> {
   const big = files.find((f) => f.size > MAX_UPLOAD);
   if (big) throw new Error(`${big.name}: ${TOO_BIG}`);
   const batch = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  uploading++;
   return Promise.all(
     files.map(async (file, i) => {
       // 이름이 같은 두 번째 파일부터는 폴더를 나눈다: 서로 다른 문서의 _p1, _p2가 한 문서로 섞이지 않게
@@ -103,7 +106,7 @@ export async function upload(files: File[]): Promise<Uploaded[]> {
       if ("error" in json) throw new Error(json.error);
       return { name: file.name, path: json.ok as string };
     }),
-  );
+  ).finally(() => uploading--);
 }
 
 export function pickFiles(accept: string, multiple = true): Promise<File[]> {

@@ -1,10 +1,15 @@
 """로그인(FEAT-035)을 HTTP로 확인한다. 비밀번호와 이름은 모두 가짜."""
+import http.client
 import json
 import logging
 import os
+import socket
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,6 +18,7 @@ import web_app
 from access import ACCESS
 from DB import accounts, storage
 from test_browser_save import PASSWORD, site  # noqa: F401
+from test_request_limits import head
 from test_split_reading import api, read, until  # noqa: F401
 
 STAFF_PASSWORD = "가짜직원비밀번호1"
@@ -200,3 +206,104 @@ def test_uploads_folder_is_the_real_path_behind_a_link(tmp_path):
     code = f"import sys; sys.path[:0] = {sys.path!r}; import web_api; print(ascii(str(web_api.UPLOADS)))"
     out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "LOCALAPPDATA": str(link)}, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == ascii(str(real.resolve() / "BridgeDocs" / "uploads"))
+
+
+# ── 로그아웃과 겹친 요청 ──
+@contextmanager
+def half_sent(site, name, body, **headers):  # noqa: F811
+    """세션 확인을 통과할 만큼만 보내고 멈춘다. 나머지를 보내면 (응답 번호, JSON)을 돌려주는 함수를 준다."""
+    with socket.create_connection(("127.0.0.1", site.port), timeout=10) as s:
+        s.sendall(head(site, name, len(body), **headers) + body[:len(body) // 2])
+        time.sleep(0.3)
+
+        def finish():
+            s.sendall(body[len(body) // 2:])
+            r = http.client.HTTPResponse(s)
+            r.begin()
+            return r.status, json.loads(r.read())
+        yield finish
+
+
+def uploaded():
+    return [p for p in web_api.UPLOADS.rglob("*") if p.is_file()]
+
+
+@pytest.fixture
+def reader(site, api, monkeypatch):  # noqa: F811
+    """진짜 읽기 줄(문서마다 api.step을 풀어야 끝난다)을 HTTP로 부른다."""
+    monkeypatch.setattr(web_app.Handler, "api", api)
+    return SimpleNamespace(site=site, api=api)
+
+
+NEED_LOGIN = (401, {"error": "로그인이 필요해요", "login": True})
+
+
+def test_upload_finished_after_logout_is_removed(site):  # noqa: F811
+    with half_sent(site, "upload", b"x" * 1000, **{"X-Batch": "late", "X-Name": "a.png"}) as finish:
+        ask(site, "logout")
+        assert finish() == NEED_LOGIN
+    until(lambda: not uploaded())
+
+
+def test_late_upload_does_not_remove_files_of_the_next_login(site):  # noqa: F811
+    with half_sent(site, "upload", b"x" * 1000, **{"X-Batch": "late", "X-Name": "a.png"}) as finish:
+        ask(site, "logout")
+        ask(site, "login", "", login_id="admin", password=PASSWORD)
+        new = Path(site.api.save_upload("new", "b.png", b"x"))
+        assert finish() == NEED_LOGIN
+    time.sleep(0.3)
+    assert new.exists()
+
+
+@pytest.mark.parametrize("stays", [False, True], ids=["마지막 세션", "다른 세션이 있음"])
+@pytest.mark.parametrize("name", ["read_start", "reread"])
+def test_reading_started_after_logout_is_cancelled(reader, name, stays):
+    site, api = reader.site, reader.api
+    files = [api.save_upload("b", "a.png", b"x")]
+    if name == "reread":
+        api.step.release()
+        api.read_start(files)
+        until(lambda: not api.queue)
+        doc = next(e["doc"] for e in api.read_events()["events"] if e["type"] == "done") | {"doc_name": "가짜"}
+    if stays:
+        ask(site, "login", "", login_id="admin", password=PASSWORD)
+    body = json.dumps({"files": files} if name == "read_start" else {"doc": doc, "form": ""}).encode()
+    seen, real = [], api._run
+
+    def run(job):
+        n = real(job)
+        seen.append(job)
+        return n
+    api._run = run
+    with half_sent(site, name, body, **{"X-BD-Window": "w9"}) as finish:
+        if not stays:
+            api.forget_uploads = lambda *a: None      # 원본이 먼저 지워져 읽기가 시작도 못 하면 볼 것이 없다
+        ask(site, "logout")
+        if not stays:
+            del api.forget_uploads
+        assert finish() == NEED_LOGIN
+    until(lambda: not api.queue)
+    assert seen and seen[0].cancelled
+    if stays:
+        assert Path(files[0]).exists()
+    else:
+        until(lambda: not uploaded())
+
+
+def test_session_that_runs_out_during_a_request_is_not_a_logout(site):  # noqa: F811
+    """8시간이 지난 것은 다시 로그인해 이어서 한다. 올린 파일을 지우면 안 된다."""
+    with half_sent(site, "upload", b"x" * 1000, **{"X-Batch": "late", "X-Name": "a.png"}) as finish:
+        with accounts.connect(write=True) as db:
+            db.execute("UPDATE sessions SET expires_at = ?", (time.time(),))
+        time.sleep(1)
+        assert finish()[0] == 200
+    assert len(uploaded()) == 1 and ask(site, "form_names")[0].status == 401
+
+
+def test_logout_finishes_even_if_cleaning_fails(site, monkeypatch):  # noqa: F811
+    cancelled = []
+    monkeypatch.setattr(site.api, "forget_uploads", lambda *a: 1 / 0)
+    monkeypatch.setattr(site.api, "cancel_all", lambda: cancelled.append(1))
+    r, body = ask(site, "logout")
+    assert body == {"ok": None} and token_of(r) == "bd_session=" and cancelled == [1]
+    assert ask(site, "form_names")[0].status == 401
