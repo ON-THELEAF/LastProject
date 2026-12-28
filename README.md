@@ -11,6 +11,7 @@
 | REQ-002 환각 검증·사람 확인 | 두 번째 판독 + 페이지 대조 + 확인 필요로만 보내는 검사(정렬·가장자리·확신도·인쇄 글자·형식·OCR 오독 의심(Qwen 불일치)) → 상자 칸만 자동 확정, 나머지 "확인 필요". 확인 화면: 승인·수정·전체 확정 | ✅ 구현 |
 | REQ-004 내보내기 | 엑셀·CSV·TXT, 새 파일 / 기존 파일에 이어 붙이기, 여러 문서 한 파일로, 확인 필요 칸 남으면 경고 | ✅ 구현 |
 | REQ-006 설치·업종 설정·로컬 처리 | 인터넷 없이 로컬 처리, 모델은 PC 안 `models\`에서만 | ✅ 구현 (첫 실행 업종 선택·테마는 미구현) |
+| REQ-009 계정·설정·변경 기록 | 아이디·비밀번호 로그인(8시간), 관리자·직원 권한, 계정 관리, 양식·계정·결과 값의 변경 기록과 보는 화면 | ✅ 구현 (설정 탭, 여러 PC에서 쓰기 위한 HTTPS는 미구현) |
 | REQ-007 표 데이터로 문서 만들기 | 표 데이터를 워드 양식 빈칸에 채워 여러 문서 생성, PDF·PNG 저장 | ⏳ 향후 (2026-11-25 엔진·서버에서 걷어냄, 화면은 "준비 중"으로 막음) |
 | REQ-008 온라인 문서 진위 확인 | 인터넷 연결·문서별 동의 시에만 필요한 칸 값을 발급기관 조회로 확인하고 즉시 삭제, 로컬 검증 결과와 분리 표시 | ⏳ 향후 |
 
@@ -24,6 +25,8 @@
 - **그다음부터:** `BridgeDocs 실행.bat`만 누른다. 켤 때마다 GitHub에서 최신 코드를 받고(`git pull`), 바뀐 게 있으면 패키지·화면을 다시 빌드한 뒤 실행한다. 내 수정을 팀원에게 주려면 커밋하고 `git push`.
 - 소스로(GPU PC): `BridgeDocs 실행.bat` 또는 `python SERVER\web_app.py` (먼저 `Front` 폴더에서 `npm install` → `npm run build`로 `Front/dist/`를 만든다. 화면을 고치면 다시 `npm run build`)
 - 처음 켜면 첫 관리자 계정을 만들고, 그다음부터는 켤 때마다 로그인한다. 계정은 `새 문서 종류.json` 옆의 `사무소.db`에 있다(커밋하지 않음)
+- 읽기 양식 등록·삭제, 워드 양식 추가·삭제, 계정 관리, 변경 기록은 관리자만 할 수 있다. 직원은 자기가 읽은 문서와 결과만 열고 고친다
+- **프로그램을 두 번 켜지 않는다.** 두 번째를 켜면 먼저 켠 쪽의 로그인이 풀리고 올린 원본이 지워진다(저장한 결과는 남는다)
 - 관리자가 비밀번호를 잊었으면 이 PC에서 `python SERVER\reset_admin.py <아이디>`(새 비밀번호는 실행한 뒤에 묻는다. 프로그램이 켜져 있어도 된다)
 - 엔진 구조·결과 형식: [`Fuc/README.md`](Fuc/README.md) (명령줄 실행 `bridgedocs.py run`은 2026-12-02에 지웠다)
 
@@ -46,10 +49,10 @@
 
 | 폴더/파일 | 내용 |
 |---|---|
-| `Front/` | 화면(부품은 Astryx. 문서 관리만 아직 옛 모양 `legacy.css`). `src/`: `App.tsx`(위쪽 메뉴·화면 전환), `home.tsx`(홈), `read.tsx`(문서 읽기), `pick.tsx`(칸 고르기), `verify.tsx`(결과 확인), `export.tsx`(내보내기), `store.ts`(읽은 문서 상태), `make.tsx`(문서 만들기 1~3단계, 지금은 쓰지 않음), `documents.tsx`(문서 관리), `ui.tsx`(공통 모양), `api.ts`(엔진 부르기). `dist/`는 `npm run build` 결과(저장소에 안 올림) |
-| `SERVER/` | 서버: `web_app.py`(이 PC 안 서버·Edge 앱 창), `web_api.py`(화면 버튼 ↔ DesktopService), `service.py`(엔진의 유일한 입구), `worker.py`(읽기 작업 스레드), `offline.py`(인터넷 차단·모델 위치·설정.json), `INTERFACE.md`(약속), `requirements.txt` |
+| `Front/` | 화면(부품은 Astryx. 문서 관리만 아직 옛 모양 `legacy.css`). `src/`: `App.tsx`(위쪽 메뉴·화면 전환), `home.tsx`(홈), `read.tsx`(문서 읽기), `pick.tsx`(칸 고르기), `verify.tsx`(결과 확인), `export.tsx`(내보내기), `login.tsx`(로그인), `admin.tsx`(계정 관리·변경 기록), `store.ts`(읽은 문서 상태), `make.tsx`(문서 만들기 1~3단계, 지금은 쓰지 않음), `documents.tsx`(문서 관리), `ui.tsx`(공통 모양), `api.ts`(엔진 부르기). `dist/`는 `npm run build` 결과(저장소에 안 올림) |
+| `SERVER/` | 서버: `web_app.py`(이 PC 안 서버·Edge 앱 창), `web_api.py`(화면 버튼 ↔ DesktopService), `access.py`(기능마다 누가 부를 수 있는지), `reset_admin.py`(관리자 비밀번호 재설정), `service.py`(엔진의 유일한 입구), `worker.py`(읽기 작업 스레드), `offline.py`(인터넷 차단·모델 위치·설정.json), `INTERFACE.md`(약속), `requirements.txt` |
 | `Fuc/` | 기능: `bridgedocs.py`(입구·명령줄) 아래 기능별 폴더 — `path_a_ocr`(상자 칸 OCR), `pdf_text`(PDF 안 글자), `docx_read`(docx 글자 — 읽기에서 뺄 예정, 2-3), `path_b_vlm`(AI 칸 질문), `hallucination_check`(환각검증·재판독), `read_pipeline`(문서 읽기 전체 흐름·종류 판별·기울기 보정), `view`(결과 보기 HTML), `export`(판정·내보내기), `make_doc`(문서 종류 표기·표 파일 읽기·워드 양식 빈칸 찾기 도우미), `scoring`(정답 비교) |
-| `DB/` | 저장·불러오기: `forms.py`(사용자 양식 만들기·칸 종류 짐작·칸 상자 검사. 기본 양식 6종은 2026-12-02에 지웠다), `storage.py`(새 문서 종류 목록 JSON, 워드 양식 폴더, 결과 JSON 다시 저장) |
+| `DB/` | 저장·불러오기: `forms.py`(사용자 양식 만들기·칸 종류 짐작·칸 상자 검사. 기본 양식 6종은 2026-12-02에 지웠다), `storage.py`(새 문서 종류 목록 JSON, 워드 양식 폴더, 결과 JSON 다시 저장), `accounts.py`(계정·로그인), `audit.py`(변경 기록), `result_log.py`(결과 값을 누가 바꿨는지) |
 | `models/` | AI 모델(약 9GB, 저장소에 안 올림) |
 
 ## 설치할 때 정하는 폴더

@@ -1,6 +1,6 @@
 # 로그인·권한·변경 기록 구현 계획
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **상태: 총괄 승인(2026-12-26, 결정 99~105).** 9절의 추천대로 정했다. 작업은 reviewer가 하나씩 확인한 뒤 다음으로 넘어간다.
 
@@ -281,7 +281,7 @@ ACCESS: dict[str, Literal["open", "staff", "admin"]]
 LOCAL = Account(0, "local", "이 PC", "admin")     # 작업 6에서 지운다
 ```
 
-- [ ] 실패 테스트:
+- [x] 실패 테스트:
 
 ```python
 def test_every_public_function_has_a_level():
@@ -290,8 +290,8 @@ def test_every_public_function_has_a_level():
 def test_functions_not_in_the_table_are_404(site):        # undo, save_upload
 ```
 
-- [ ] 구현: `do_POST`의 순서는 머리글 → `ACCESS` → 크기 → 부른 사람 → 몸통 읽기 → 실행이다. 아직 로그인이 없으므로 부른 사람은 늘 `LOCAL`이다. 창 번호는 `X-BD-Window` 머리글(영문자·숫자 40자까지, 없으면 `""`)이다. `conftest.py`에 `caller`를 시험 계정으로 정하는 autouse 픽스처를 둔다.
-- [ ] 끝: 화면 동작이 그대로다. 커밋 `refactor: 부를 수 있는 기능을 표 하나로`.
+- [x] 구현: `do_POST`의 순서는 머리글 → `ACCESS` → 크기 → 부른 사람 → 몸통 읽기 → 실행이다. 아직 로그인이 없으므로 부른 사람은 늘 `LOCAL`이다. 창 번호는 `X-BD-Window` 머리글(영문자·숫자 40자까지, 없으면 `""`)이다. `conftest.py`에 `caller`를 시험 계정으로 정하는 autouse 픽스처를 둔다.
+- [x] 끝: 화면 동작이 그대로다. 커밋 `refactor: 부를 수 있는 기능을 표 하나로`.
 
 ### 작업 4: 읽기 소식·취소·대기 줄 나누기
 
@@ -299,7 +299,7 @@ def test_functions_not_in_the_table_are_404(site):        # undo, save_upload
 
 **Interfaces:** Consumes `caller`. Produces `Api.inbox: dict[tuple[int, str], Inbox]`, `Inbox(events: list, base: int, polled: float)`, `Api.queue: list[ReadJob]`, `job.owner: tuple[int, str]`. `read_events(since)`의 응답은 `{"events", "next", "gone": bool}`.
 
-- [ ] 실패 테스트. `as_(계정, 창)`은 `caller`를 바꾸는 이 파일의 도우미다.
+- [x] 실패 테스트. `as_(계정, 창)`은 `caller`를 바꾸는 이 파일의 도우미다.
 
 ```python
 def test_events_go_only_to_the_reader(api):               # 갑이 읽으면 을과 갑의 다른 창에는 0개
@@ -311,8 +311,8 @@ def test_waiting_message_has_no_names(api):               # "앞에 문서 2건�
 def test_finished_jobs_and_old_boxes_are_removed(api):    # 끝난 작업은 queue에 없고, 24시간 동안 묻지 않은 inbox는 다음 읽기 때 지워진다
 ```
 
-- [ ] 구현: `Condition` 하나로 `queue[0]`인 작업만 돈다. 예외로 끝나도 반드시 줄에서 뺀다. `_ocr_alone`은 줄이 비어 있을 때만 들어간다. 화면은 열릴 때 창 번호를 한 번 만들어 모든 요청에 붙이고, `skipOld`는 지운다(새 창은 새 소식함이라 옛 소식이 없다). `gone`이면 화면은 "읽기 결과를 이어받지 못했어요. 파일을 다시 넣어 주세요"를 보이고 기다리기를 끝낸다.
-- [ ] 끝: 창 두 개로 동시에 읽어도 결과가 섞이지 않는다. 커밋 `feat: 읽기 소식·취소를 직원과 창마다 나눔`.
+- [x] 구현: `Condition` 하나로 `queue[0]`인 작업만 돈다. 예외로 끝나도 반드시 줄에서 뺀다. `_ocr_alone`은 줄이 비어 있을 때만 들어간다. 화면은 열릴 때 창 번호를 한 번 만들어 모든 요청에 붙이고, `skipOld`는 지운다(새 창은 새 소식함이라 옛 소식이 없다). `gone`이면 화면은 "읽기 결과를 이어받지 못했어요. 파일을 다시 넣어 주세요"를 보이고 기다리기를 끝낸다.
+- [x] 끝: 창 두 개로 동시에 읽어도 결과가 섞이지 않는다. 커밋 `feat: 읽기 소식·취소를 직원과 창마다 나눔`.
 
 남는 한계: 다른 직원이 읽는 동안에는 가린 사본 만들기와 양식 등록이 지금처럼 거절된다.
 
@@ -322,7 +322,7 @@ def test_finished_jobs_and_old_boxes_are_removed(api):    # 끝난 작업은 que
 
 **Interfaces:** Produces `Api.results: dict[str, Result]`, `Result(owner: int, id: str)`(키는 `json_path`), `Api.forget_uploads(account_id: int) -> None`.
 
-- [ ] 실패 테스트:
+- [x] 실패 테스트:
 
 ```python
 @pytest.mark.parametrize("name", ["page_images", "read_start", "preview_groups", "reread", "masked_copy", "exported", "blank_form"])
@@ -332,8 +332,8 @@ def test_other_peoples_results_are_refused(site, name):   # 오류가 나고 JSO
 def test_reader_can_save_after_logging_in_again(site):    # 같은 계정, 다른 세션이면 된다
 ```
 
-- [ ] 구현: 올린 파일은 `UPLOADS/<계정 번호>/<묶음>/`에 둔다. `doc_done`을 소식함에 넣기 **전에** `results`에 적는다. 다시 읽기는 같은 주인과 `id`를 유지한다. `results`는 메모리에만 둔다: `# shortcut: 끄면 사라진다(지금은 다시 열 수 없다), 다시 열기(FEAT-027)를 만들 때 DB로 옮긴다`.
-- [ ] 끝: 커밋 `fix: 다른 직원의 파일과 결과를 열거나 덮어쓰지 못하게`.
+- [x] 구현: 올린 파일은 `UPLOADS/<계정 번호>/<묶음>/`에 둔다. `doc_done`을 소식함에 넣기 **전에** `results`에 적는다. 다시 읽기는 같은 주인과 `id`를 유지한다. `results`는 메모리에만 둔다: `# shortcut: 끄면 사라진다(지금은 다시 열 수 없다), 다시 열기(FEAT-027)를 만들 때 DB로 옮긴다`.
+- [x] 끝: 커밋 `fix: 다른 직원의 파일과 결과를 열거나 덮어쓰지 못하게`.
 
 ### 작업 6: 로그인 켜기(서버와 화면을 한 번에)
 
@@ -341,7 +341,7 @@ def test_reader_can_save_after_logging_in_again(site):    # 같은 계정, 다�
 
 **Interfaces:** Produces API `session() -> {"user": {"login_id","name","role"} | null, "first": bool}`, `login(login_id, password)`, `first_admin(login_id, name, password)`, `logout()`. 화면 `Gate({ children: (user: User) => ReactNode })`, `type User = { login_id: string; name: string; role: "admin" | "staff" }`.
 
-- [ ] 실패 테스트:
+- [x] 실패 테스트:
 
 ```python
 def test_every_function_needs_login(site):                # ACCESS의 "open"이 아닌 모든 이름이 쿠키 없이 401, login=True
@@ -353,8 +353,8 @@ def test_logout_ends_session_and_removes_uploads(site):   # 같은 계정의 다
 def test_password_and_token_are_not_logged(site, capsys):
 ```
 
-- [ ] 구현: `Gate`가 `session`을 물어 첫 관리자 만들기, 로그인, `App` 중 하나를 보인다. `App`은 로그인한 뒤에만 만든다(지금은 켜자마자 `unpicked`·`list_templates`를 부른다). 위쪽 메뉴에 이름·역할·[로그아웃]을 넣는다. `web_app.main`은 창을 열기 전에 `accounts.prepare()`를 부르고, 실패하면 이유를 알리고 끝낸다. 로그인 요청의 크기 한도는 4KB다.
-- [ ] 끝: 새 폴더에서 켜면 첫 관리자 만들기 → 읽기 → 확인 → 저장 → 로그아웃까지 된다. 커밋 `feat: 로그인(FEAT-035)`.
+- [x] 구현: `Gate`가 `session`을 물어 첫 관리자 만들기, 로그인, `App` 중 하나를 보인다. `App`은 로그인한 뒤에만 만든다(지금은 켜자마자 `unpicked`·`list_templates`를 부른다). 위쪽 메뉴에 이름·역할·[로그아웃]을 넣는다. `web_app.main`은 창을 열기 전에 `accounts.prepare()`를 부르고, 실패하면 이유를 알리고 끝낸다. 로그인 요청의 크기 한도는 4KB다.
+- [x] 끝: 새 폴더에서 켜면 첫 관리자 만들기 → 읽기 → 확인 → 저장 → 로그아웃까지 된다. 커밋 `feat: 로그인(FEAT-035)`.
 
 ### 작업 7: 세션이 끝났을 때 이어서 하기
 
@@ -362,17 +362,17 @@ def test_password_and_token_are_not_logged(site, capsys):
 
 **Interfaces:** Produces `retryAfterLogin(send: () => Promise<Response>, ask: () => Promise<void>): Promise<Response>`.
 
-- [ ] 실패 테스트(`node`): 401 한 번 뒤 200이면 `send` 2번·`ask` 1번이고 200을 돌려준다. 동시에 5개가 401이어도 `ask`는 1번이고 5개 모두 다시 보낸다. 401이 아닌 오류는 다시 보내지 않는다.
-- [ ] 화면 확인: 칸을 수정하는 순간 세션을 지운다 → 문서가 가려지고 로그인 칸이 나온다 → 로그인 → 고친 값이 화면과 결과 JSON에 모두 있다. 읽는 중, 파일을 올리는 중, 엑셀을 저장하는 중에도 같은 확인을 한다.
-- [ ] 끝: 커밋 `feat: 세션이 끝나도 확인하던 값을 지키고 이어서 저장`.
+- [x] 실패 테스트(`node`): 401 한 번 뒤 200이면 `send` 2번·`ask` 1번이고 200을 돌려준다. 동시에 5개가 401이어도 `ask`는 1번이고 5개 모두 다시 보낸다. 401이 아닌 오류는 다시 보내지 않는다.
+- [x] 화면 확인: 칸을 수정하는 순간 세션을 지운다 → 문서가 가려지고 로그인 칸이 나온다 → 로그인 → 고친 값이 화면과 결과 JSON에 모두 있다. 읽는 중, 파일을 올리는 중, 엑셀을 저장하는 중에도 같은 확인을 한다.
+- [x] 끝: 커밋 `feat: 세션이 끝나도 확인하던 값을 지키고 이어서 저장`.
 
 ### 작업 8: 양식 화면의 관리자 권한
 
 **Files:** Modify `Front/src/forms.tsx`, `documents.tsx`, `verify.tsx`, `App.tsx`
 
-- [ ] 서버는 작업 6에서 이미 막는다. 여기서는 직원에게 등록·추가·삭제 단추를 보이지 않고, 등록 화면으로 가는 길을 막는다. 양식 모름 문서는 9절 3번의 답대로 한다(추천: "이 서식을 자주 읽는다면 관리자에게 양식 등록을 부탁하세요" 한 줄).
-- [ ] 화면 확인: 직원과 관리자로 각각 문서 관리 두 탭과 확인 화면을 연다. 계정 화면이 아직 없으므로 직원 계정은 `accounts.add_account`로 만든다.
-- [ ] 끝: 커밋 `feat: 양식 등록·삭제 단추는 관리자에게만`.
+- [x] 서버는 작업 6에서 이미 막는다. 여기서는 직원에게 등록·추가·삭제 단추를 보이지 않고, 등록 화면으로 가는 길을 막는다. 양식 모름 문서는 9절 3번의 답대로 한다(추천: "이 서식을 자주 읽는다면 관리자에게 양식 등록을 부탁하세요" 한 줄).
+- [x] 화면 확인: 직원과 관리자로 각각 문서 관리 두 탭과 확인 화면을 연다. 계정 화면이 아직 없으므로 직원 계정은 `accounts.add_account`로 만든다.
+- [x] 끝: 커밋 `feat: 양식 등록·삭제 단추는 관리자에게만`.
 
 ### 작업 9: 계정 관리와 재설정 명령
 
@@ -380,7 +380,7 @@ def test_password_and_token_are_not_logged(site, capsys):
 
 **Interfaces:** Produces API `accounts()`, `add_account(login_id, name, role, password)`, `set_role(id, role)`, `reset_password(id, password)`, `delete_account(id)`, `change_password(old, new)`(로그인한 사람 모두, 자기 것만). 명령 `python SERVER/reset_admin.py <아이디>`.
 
-- [ ] 실패 테스트:
+- [x] 실패 테스트:
 
 ```python
 def test_answers_never_contain_password_fields(site):     # accounts()의 키 == {"id","login_id","name","role"}
@@ -389,8 +389,8 @@ def test_own_password_needs_the_old_one(site):            # 틀리면 거절(5�
 def test_reset_command_changes_only_admins(tmp_path):     # 직원 아이디는 거절, 비밀번호는 인자로 받지 않음(getpass)
 ```
 
-- [ ] 화면: 자기 계정을 지우거나 직원으로 바꾸면 결과를 알리고 한 번 묻는다. 마지막 관리자는 서버 문구를 그대로 보인다.
-- [ ] 끝: 커밋 `feat: 계정 관리 화면과 관리자 비밀번호 재설정 명령`.
+- [x] 화면: 자기 계정을 지우거나 직원으로 바꾸면 결과를 알리고 한 번 묻는다. 마지막 관리자는 서버 문구를 그대로 보인다.
+- [x] 끝: 커밋 `feat: 계정 관리 화면과 관리자 비밀번호 재설정 명령`.
 
 ### 작업 10: 양식·계정 변경 기록
 
@@ -404,7 +404,7 @@ def logged(who: Account, kind, action, target, before="", after="", result_id=No
 def audit_list(kind="", account="", start="", end="", before_id=0, limit=100) -> list[dict]
 ```
 
-- [ ] 실패 테스트:
+- [x] 실패 테스트:
 
 ```python
 def test_rows_cannot_be_changed_or_deleted(db):           # UPDATE·DELETE 모두 sqlite3.IntegrityError
@@ -414,8 +414,8 @@ def test_form_rows_have_no_printed_text(site):            # words·printed의 �
 def test_rows_stay_after_the_account_is_deleted(db):
 ```
 
-- [ ] 구현: 계정 함수도 `logged` 안에서 같은 연결을 쓴다(연결을 두 개 열면 서로 기다린다). 재설정 명령은 이름을 "서버 PC 명령"으로 적는다.
-- [ ] 끝: 커밋 `feat: 양식·계정 변경 기록(FEAT-037)`.
+- [x] 구현: 계정 함수도 `logged` 안에서 같은 연결을 쓴다(연결을 두 개 열면 서로 기다린다). 재설정 명령은 이름을 "서버 PC 명령"으로 적는다.
+- [x] 끝: 커밋 `feat: 양식·계정 변경 기록(FEAT-037)`.
 
 ### 작업 11: 결과 값 기록에 누가
 
@@ -423,7 +423,7 @@ def test_rows_stay_after_the_account_is_deleted(db):
 
 **Interfaces:** Produces `stamp(old: dict | None, new: dict, who: Account) -> tuple[dict, list[Change]]`, `Change(action: str, labels: list[str])`. `old`는 디스크의 결과 JSON이다.
 
-- [ ] 실패 테스트:
+- [x] 실패 테스트:
 
 ```python
 def test_new_entries_get_the_real_name(old, who):         # 화면이 보낸 by·at은 버리고 서버가 적는다
@@ -435,22 +435,22 @@ def test_unknown_form_uses_numbers_not_labels(site):      # "양식 모름", "3�
 def test_saving_without_change_adds_nothing(site):        # 칸 고르기만 한 저장은 0줄
 ```
 
-- [ ] 구현: 칸은 `key`로 짝짓는다. 옛 기록보다 뒤에 붙은 것만 새 기록으로 본다. `Fuc/export/export.py`의 `decide`는 고치지 않는다. `result_id`는 작업 5의 `Result.id`를 서버가 문서에 적는다. JSON 저장은 `logged` 안에서 한다.
-- [ ] 끝: 220장 기준 파일은 바뀌지 않는다(엔진을 건드리지 않음). 커밋 `feat: 결과 값을 누가 바꿨는지 서버가 기록`.
+- [x] 구현: 칸은 `key`로 짝짓는다. 옛 기록보다 뒤에 붙은 것만 새 기록으로 본다. `Fuc/export/export.py`의 `decide`는 고치지 않는다. `result_id`는 작업 5의 `Result.id`를 서버가 문서에 적는다. JSON 저장은 `logged` 안에서 한다.
+- [x] 끝: 220장 기준 파일은 바뀌지 않는다(엔진을 건드리지 않음). 커밋 `feat: 결과 값을 누가 바꿨는지 서버가 기록`.
 
 ### 작업 12: 변경 기록 화면
 
 **Files:** Modify `SERVER/web_api.py`(`audit_list`), `Front/src/admin.tsx` · Test `tests/test_audit.py`
 
-- [ ] 실패 테스트: 종류·사용자·날짜로 거른 결과가 맞고, 끝 날짜는 그날 23:59까지 들어가며, 100줄 뒤 [더 보기]에 겹치거나 빠지는 줄이 없다(보는 동안 새 줄이 생겨도).
-- [ ] 화면: 결과 값 줄의 전·후 칸에는 "값은 결과 파일에만 있어요"를 보인다. 기록이 없으면 `EmptyState`를 보인다.
-- [ ] 끝: 커밋 `feat: 변경 기록 화면`.
+- [x] 실패 테스트: 종류·사용자·날짜로 거른 결과가 맞고, 끝 날짜는 그날 23:59까지 들어가며, 100줄 뒤 [더 보기]에 겹치거나 빠지는 줄이 없다(보는 동안 새 줄이 생겨도).
+- [x] 화면: 결과 값 줄의 전·후 칸에는 "값은 결과 파일에만 있어요"를 보인다. 기록이 없으면 `EmptyState`를 보인다.
+- [x] 끝: 커밋 `feat: 변경 기록 화면`.
 
 ### 작업 13: 마지막 점검
 
-- [ ] 진짜 서버와 합성 문서로 관리자 1명, 직원 2명이 브라우저 프로필 3개에서 동시에 읽기 → 확인 → 저장. 엑셀 값이 각자 화면과 같은지 본다.
-- [ ] GPU 테스트 4개와 `security-review`. 로그인·권한·입력 처리를 모두 건드렸으므로 꼭 한다.
-- [ ] `SERVER/INTERFACE.md`, `README.md`, 작업 일지, 기능명세서 진행 상태(백업 먼저). 화면 캡처는 총괄 승인 뒤 `docs\화면 캡처\`에 넣는다.
+- [x] 진짜 서버와 합성 문서로 관리자 1명, 직원 2명이 브라우저 프로필 3개에서 동시에 읽기 → 확인 → 저장. 엑셀 값이 각자 화면과 같은지 본다.
+- [x] GPU 테스트 4개와 `security-review`. 로그인·권한·입력 처리를 모두 건드렸으므로 꼭 한다.
+- [x] `SERVER/INTERFACE.md`, `README.md`, 작업 일지, 기능명세서 진행 상태(백업 먼저). 화면 캡처는 총괄 승인 뒤 `docs\화면 캡처\`에 넣는다.
 - [ ] 끝: 총괄이 직접 로그인해 보고 승인한다.
 
 ## 8. 지금 테스트와 점검 스크립트가 깨지는 범위

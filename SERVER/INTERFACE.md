@@ -14,6 +14,34 @@ from service import DesktopService
 svc = DesktopService(models)
 ```
 
+## 로그인·권한 (웹 API, 결정 99~105)
+
+모든 요청은 `POST /api/이름`이에요. 부를 수 있는 기능과 권한은 `access.py`의 `ACCESS` 표 하나로 정해요. 표에 없는 이름은 404예요. **새 기능을 만들면 이 표에도 넣으세요.**
+
+| 권한 | 뜻 |
+|---|---|
+| `open` | 로그인 전에 불러요: `session`, `login`, `first_admin` |
+| `staff` | 로그인한 사람 모두 |
+| `admin` | 관리자만: 읽기 양식 등록·삭제, 워드 양식 추가·삭제, 계정 관리, 변경 기록. 직원이 부르면 403 |
+
+- 머리글: `X-BD: 1`(없으면 403), `X-BD-Window`(창 번호, 읽기 소식과 취소를 나눔), `X-BD-User`(화면에 로그인한 아이디. 쿠키의 사람과 다르면 401). `api.ts`가 붙여요.
+- 로그인 세션은 쿠키 `bd_session`이고 8시간이에요. 401은 **아무것도 실행하지 않았다**는 뜻이에요. 화면은 로그인 칸을 띄우고, 같은 사람이 로그인하면 같은 요청을 다시 보내요.
+- 요청 크기: 파일 50MB, 로그인·비밀번호 4KB, 나머지 20MB. 넘으면 413이에요.
+
+| 함수 | 하는 일 |
+|---|---|
+| `session()` | `{"user": {login_id, name, role} 또는 null, "first": 첫 관리자를 만들 차례인지}` |
+| `login(login_id, password)` / `logout()` | 5번 틀리면 5분 잠김 / 이 계정이 올린 원본을 지우고 이 창의 읽기를 취소해요 |
+| `first_admin(login_id, name, password)` | 계정이 하나도 없을 때, 프로그램이 켜진 PC에서만 |
+| `change_password(old, new)` | 내 비밀번호. 이 계정의 다른 로그인은 끊겨요 |
+| `accounts()` / `add_account(login_id, name, role, password)` | 계정 목록 / 만들기. `role`은 `admin`·`staff`, 비밀번호는 8자부터 |
+| `set_role(id, role)` / `reset_password(id, password)` / `delete_account(id)` | 마지막 관리자는 직원으로 바꾸거나 지울 수 없어요 |
+| `audit_list(kind, account, start, end, before_id)` | 변경 기록을 새것부터 100줄. `{"rows", "more", "people"}`. 고치거나 지우는 기능은 없어요 |
+
+- **누가 바꿨는지는 서버가 적어요.** `save_doc`이 디스크의 결과와 견주어 `history`에 `by`와 `at`을 적고, 화면이 보낸 이름은 쓰지 않아요. 값은 결과 JSON에만 있고 `사무소.db`에는 누가·언제·어느 칸인지만 남아요(결정 102).
+- 등록되지 않은 양식 이름과 칸 이름에는 개인정보가 섞일 수 있어 DB에는 "양식 모름", "n번째 칸"으로 적어요.
+- 내보내기와 다시 읽기 전에는 `store.saved()`를 기다리세요. 저장하지 못한 값이 기록 없이 나가지 않게 해요.
+
 ## 1. 문서 읽기
 
 | 함수 | 하는 일 |
