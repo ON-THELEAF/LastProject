@@ -1,13 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { DateInput } from "@astryxdesign/core/DateInput";
 import { Dialog } from "@astryxdesign/core/Dialog";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
-import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
+import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
 import { List, ListItem } from "@astryxdesign/core/List";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Table, pixel, proportional } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -132,8 +136,8 @@ function AddAccount({ onClose, onDone }: { onClose: () => void; onDone: (name: s
   );
 }
 
-// 관리(관리자만): 계정 목록. saved: 내 계정을 지우기 전에 맡긴 저장을 끝낸다. onRole·onDeleted: 내 계정이 바뀌었다
-export function AccountManager({ user, saved, onRole, onDeleted }: { user: User; saved: () => Promise<void>; onRole: (role: Role) => void; onDeleted: () => void }) {
+// 계정 목록. saved: 내 계정을 지우기 전에 맡긴 저장을 끝낸다. onRole·onDeleted: 내 계정이 바뀌었다
+function AccountManager({ user, saved, onRole, onDeleted }: { user: User; saved: () => Promise<void>; onRole: (role: Role) => void; onDeleted: () => void }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -253,5 +257,98 @@ export function AccountManager({ user, saved, onRole, onDeleted }: { user: User;
         )}
       </LayoutContent>
     </Layout>
+  );
+}
+
+type LogRow = { id: number; at: string; login_id: string; name: string; kind: string; action: string; target: string; before: string; after: string };
+type Person = Pick<User, "login_id" | "name">;
+type LogPage = { rows: LogRow[]; more: boolean; people: Person[] };
+type Day = ComponentProps<typeof DateInput>["value"];
+const personText = (p: Person) => (p.name === p.login_id ? p.name : `${p.name} (${p.login_id})`); // "서버 PC 명령"은 이름과 아이디가 같다
+// 결과 값의 전·후는 서버 DB에 없다. 양식을 바꿔 다시 읽은 줄에는 양식 이름이 있어 그대로 보인다
+const change = (key: "before" | "after") => (r: LogRow) => (r.kind === "결과 값" && !r.before && !r.after ? <Text type="supporting">값은 결과 파일에만 있어요</Text> : r[key]);
+const LOG_COLUMNS = [
+  { key: "at", header: "시각", width: pixel(104), renderCell: (r: LogRow) => r.at.replace("T", " ") },
+  { key: "name", header: "사용자", width: pixel(130), renderCell: personText },
+  { key: "kind", header: "종류", width: pixel(80) },
+  { key: "action", header: "한 일", width: pixel(130) },
+  { key: "target", header: "대상", width: proportional(3) },
+  { key: "before", header: "전", width: proportional(2), renderCell: change("before") },
+  { key: "after", header: "후", width: proportional(2), renderCell: change("after") },
+];
+
+// 변경 기록: 새것부터 100줄씩. 날짜·사용자·종류로 거른다
+export function AuditLog() {
+  const [filter, setFilter] = useState<{ start?: Day; end?: Day; account: string | null; kind: string | null }>({ account: null, kind: null });
+  const [page, setPage] = useState<Omit<LogPage, "people"> | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const turn = useRef(0); // 마지막으로 보낸 요청. 거르기를 바꾼 뒤 늦게 온 앞의 답은 버린다
+
+  const load = async (shown: LogRow[]) => {
+    const mine = ++turn.current;
+    setBusy(true);
+    setError("");
+    try {
+      const { start = "", end = "", account, kind } = filter;
+      const next = await call<LogPage>("audit_list", { start, end, account: account ?? "", kind: kind ?? "", before_id: shown.at(-1)?.id ?? 0 });
+      if (mine !== turn.current) return;
+      setPage({ rows: [...shown, ...next.rows], more: next.more });
+      setPeople(next.people);
+    } catch (err) {
+      if (mine !== turn.current) return;
+      setError(message(err));
+    }
+    setBusy(false);
+  };
+  useEffect(() => {
+    setPage(null);
+    load([]);
+  }, [filter.start, filter.end, filter.account, filter.kind]);
+
+  return (
+    <Layout>
+      <LayoutContent padding={6}>
+        <VStack gap={4}>
+          <VStack gap={1}>
+            <Heading level={2}>변경 기록</Heading>
+            <Text color="secondary">양식, 계정, 결과 값을 누가 언제 바꿨는지 보여요. 기록은 고치거나 지울 수 없어요.</Text>
+          </VStack>
+          <HStack gap={3} vAlign="start" wrap="wrap">
+            <DateInput label="시작 날짜" width={190} hasClear value={filter.start} onChange={(start) => setFilter({ ...filter, start })} />
+            <DateInput label="끝 날짜" width={190} hasClear value={filter.end} onChange={(end) => setFilter({ ...filter, end })} />
+            <Selector label="사용자" width={220} hasClear placeholder="모두" options={people.map((p) => ({ value: p.login_id, label: personText(p) }))} value={filter.account} onChange={(account) => setFilter({ ...filter, account })} />
+            <Selector label="종류" width={150} hasClear placeholder="모두" options={["양식", "계정", "결과 값"]} value={filter.kind} onChange={(kind) => setFilter({ ...filter, kind })} />
+          </HStack>
+          {error && <Banner status="error" title={error} />}
+          {page && !page.rows.length && <EmptyState title="변경 기록이 없어요" description={Object.values(filter).some(Boolean) ? "날짜, 사용자, 종류를 바꿔 보세요." : undefined} />}
+          {page && page.rows.length > 0 && <Table<LogRow> className="tabular-nums" data={page.rows} columns={LOG_COLUMNS} idKey="id" density="compact" verticalAlign="top" />}
+          {page?.more && (
+            <HStack hAlign="center">
+              <Button label="더 보기" isLoading={busy} onClick={() => load(page.rows)} />
+            </HStack>
+          )}
+        </VStack>
+      </LayoutContent>
+    </Layout>
+  );
+}
+
+// 관리(관리자만): 문서 관리처럼 두 칸으로 나눈다
+export function Admin(props: ComponentProps<typeof AccountManager>) {
+  const [tab, setTab] = useState("accounts");
+  return (
+    <Layout
+      header={
+        <LayoutHeader padding={3}>
+          <SegmentedControl label="관리 종류" value={tab} onChange={setTab}>
+            <SegmentedControlItem value="accounts" label="계정" />
+            <SegmentedControlItem value="log" label="변경 기록" />
+          </SegmentedControl>
+        </LayoutHeader>
+      }
+      content={<LayoutContent padding={0}>{tab === "accounts" ? <AccountManager {...props} /> : <AuditLog />}</LayoutContent>}
+    />
   );
 }

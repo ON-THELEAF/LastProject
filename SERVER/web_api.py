@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -51,7 +51,17 @@ def _plain(path) -> Path:
     return Path(os.path.abspath(path))
 
 
+def _is_day(text) -> bool:
+    """YYYY-MM-DD이고 달력에 있는 날짜인지. 기록의 시각과 글자로 견주므로 다른 모양(20260101)은 받지 않는다."""
+    try:
+        return date.fromisoformat(text).isoformat() == text
+    except (TypeError, ValueError):
+        return False
+
+
 REREAD = "양식 바꿔 다시 읽기"
+AUDIT_KINDS = ("양식", "계정", "결과 값")
+AUDIT_PAGE = 100
 DROPPED = {"type": "dropped"}      # 되돌린 읽기의 소식. 화면은 모르는 종류를 넘긴다
 
 
@@ -474,6 +484,20 @@ class Api:
             self.forget_uploads(id, deleted=True)
         except Exception as err:      # 계정은 이미 지워졌다. 오류 문구에는 파일 이름이 있을 수 있어 종류만 적는다
             log.error("지운 계정 %s의 읽기와 파일을 정리하지 못했어요(%s). 파일은 프로그램을 끝낼 때 다시 지워요", id, type(err).__name__)
+
+    # ── 변경 기록(FEAT-037). 관리자만 ──
+    def audit_list(self, kind: str = "", account: str = "", start: str = "", end: str = "", before_id: int = 0) -> dict:
+        """새것부터 100줄. 빈 글자는 거르지 않는다는 뜻. before_id: 화면에 있는 마지막 줄의 번호(이어 보기), more: 뒤에 더 있는지, people: 고를 수 있는 사용자."""
+        if kind and kind not in AUDIT_KINDS or not isinstance(account, str):
+            raise ValueError("종류나 사용자를 다시 고르세요")
+        if not all(day == "" or _is_day(day) for day in (start, end)):
+            raise ValueError("날짜를 다시 고르세요")
+        if start and end and start > end:
+            raise ValueError("시작 날짜가 끝 날짜보다 늦어요")
+        if type(before_id) is not int or not 0 <= before_id < 2**63:
+            raise ValueError("어디까지 봤는지 알 수 없어요 — 화면을 새로 고쳐 주세요")
+        rows = audit.audit_list(kind, account, start, end, before_id, AUDIT_PAGE + 1)
+        return {"rows": rows[:AUDIT_PAGE], "more": len(rows) > AUDIT_PAGE, "people": audit.people()}
 
     # ── 내보내기 ──
     def export_sheets(self, docs: list[dict], shape: str, mask: dict | None = None) -> list[dict]:

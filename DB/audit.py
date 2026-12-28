@@ -27,3 +27,10 @@ def audit_list(kind: str = "", account: str = "", start: str = "", end: str = ""
                            (*[value for _, value in where], limit))
         names = [c[0] for c in found.description]
         return [dict(zip(names, row)) for row in found]
+
+
+def people() -> list[dict]:
+    """기록에 있는 사람들(지운 계정 포함). 이름은 마지막 기록의 것이다(SQLite는 max가 있는 줄의 name을 준다)."""
+    with connect() as db:
+        return [{"login_id": login_id, "name": name} for login_id, name, _ in db.execute(
+            "SELECT login_id, name, max(id) FROM audit GROUP BY login_id ORDER BY name, login_id")]

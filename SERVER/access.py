@@ -18,6 +18,6 @@ _STAFF = ("status upload preview_groups read_start reread read_events cancel_all
           "masked_copy form_list list_templates logout change_password")
 _OPEN = "session login first_admin"      # 로그인 전에 부른다
 _ADMIN = ("blank_form propose_form form_texts register_form delete_form add_template remove_template "
-          "accounts add_account set_role reset_password delete_account")
+          "accounts add_account set_role reset_password delete_account audit_list")
 ACCESS: dict[str, Literal["open", "staff", "admin"]] = {
     **dict.fromkeys(_OPEN.split(), "open"), **dict.fromkeys(_STAFF.split(), "staff"), **dict.fromkeys(_ADMIN.split(), "admin")}

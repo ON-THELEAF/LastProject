@@ -293,3 +293,62 @@ def test_reset_command_is_written_as_the_command(site, monkeypatch):  # noqa: F8
     assert run(monkeypatch, "admin", typed=[NEW, NEW]) == ("", 2)
     row = audit.audit_list()[0]
     assert (row["account_id"], row["name"], row["action"], row["target"]) == (None, "서버 PC 명령", "비밀번호 재설정", "admin")
+
+
+# ── 변경 기록 화면이 부르는 audit_list ──
+def put(at, kind="양식", who="a", name="이름", n=1):
+    with accounts.connect(write=True) as db:
+        db.executemany("INSERT INTO audit (at, login_id, name, kind, action, target) VALUES (?, ?, ?, ?, '일', '')", [(at, who, name, kind)] * n)
+
+
+def listed(site, **body):  # noqa: F811
+    return ask(site, "audit_list", **body)[1]["ok"]
+
+
+def test_screen_filters_the_rows(site):  # noqa: F811
+    for at, kind, who in (("2020-01-01T23:59:59", "양식", "a"), ("2020-01-02T00:00:00", "결과 값", "b"), ("2020-01-02T23:59:59", "계정", "a"), ("2020-01-03T00:00:00", "양식", "b")):
+        put(at, kind, who)
+
+    def times(**body):
+        return [r["at"][8:13] for r in listed(site, end=body.pop("end", "2020-12-31"), **body)["rows"]]
+    assert times() == ["03T00", "02T23", "02T00", "01T23"]
+    assert times(end="2020-01-02") == ["02T23", "02T00", "01T23"] and times(start="2020-01-02", end="2020-01-02") == ["02T23", "02T00"]
+    assert times(kind="양식") == ["03T00", "01T23"] and times(account="b") == ["03T00", "02T00"]
+    assert times(kind="결과 값", account="b", start="2020-01-02", end="2020-01-02") == ["02T00"] and times(kind="계정", account="b") == []
+
+
+def test_next_pages_neither_repeat_nor_skip(site):  # noqa: F811
+    put("2020-01-01T00:00:00", n=250)
+    put("2020-01-01T00:00:00", "계정")
+    want = [r["id"] for r in audit.audit_list(kind="양식", limit=999)]
+    seen, page = [], {"rows": [], "more": True}
+    while page["more"]:
+        page = listed(site, kind="양식", before_id=seen[-1] if seen else 0)
+        seen += [r["id"] for r in page["rows"]]
+        put("2020-01-01T00:00:00")      # 보는 동안 새 줄이 생긴다
+    assert seen == want and len(seen) == 250
+
+
+def test_exactly_one_page_has_no_more(site):  # noqa: F811
+    put("2020-01-01T00:00:00", n=100)
+    page = listed(site, kind="양식")
+    assert len(page["rows"]) == 100 and page["more"] is False
+
+
+def test_people_include_deleted_accounts_with_the_last_name(site):  # noqa: F811
+    put("2020-01-01T00:00:00", who="gone", name="옛 이름")
+    put("2020-01-01T00:00:00", who="gone", name="새 이름")
+    page = listed(site, account="admin")      # 거르고 있어도 모두 고를 수 있다
+    assert {p["login_id"]: p["name"] for p in page["people"]}["gone"] == "새 이름" and [p["login_id"] for p in page["people"]].count("gone") == 1
+    assert {r["login_id"] for r in page["rows"]} == {"admin"}
+
+
+@pytest.mark.parametrize("body", [{"kind": "없는 종류"}, {"kind": ["양식"]}, {"account": 1}, {"start": "2026-1-1"}, {"end": "20260101"}, {"end": "2026-02-30"}, {"start": 1},
+                                  {"start": None}, {"before_id": -1}, {"before_id": "1"}, {"before_id": True}, {"before_id": 2**63}, {"start": "2026-01-02", "end": "2026-01-01"}])
+def test_bad_filters_are_refused_in_korean(site, body):  # noqa: F811
+    said = ask(site, "audit_list", **body)[1]["error"]
+    assert said.endswith("요") and "오류" not in said
+
+
+def test_staff_cannot_see_the_log(site, staff):  # noqa: F811
+    assert ask(site, "audit_list", staff)[0].status == 403

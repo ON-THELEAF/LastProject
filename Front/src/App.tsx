@@ -10,7 +10,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Text } from "@astryxdesign/core/Text";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
-import { AccountManager, ChangePassword, ROLE } from "./admin";
+import { Admin, ChangePassword, ROLE } from "./admin";
 import { call, DATA_EXT, endSession, isUploading, pollStatus, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
 import { ExportPage } from "./export";
@@ -179,7 +179,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
           }
         />
       )}
-      {screen === "admin" && <AccountManager user={user} saved={store.saved} onRole={(role) => onUser({ ...user, role })} onDeleted={onLogout} />}
+      {screen === "admin" && <Admin user={user} saved={store.saved} onRole={(role) => onUser({ ...user, role })} onDeleted={onLogout} />}
       {changingPassword && <ChangePassword onClose={() => setChangingPassword(false)} onDone={() => report("비밀번호를 바꿨어요")} />}
       {screen === "register" && (
         <Register
