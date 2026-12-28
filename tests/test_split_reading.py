@@ -272,7 +272,7 @@ def test_same_result_stays_locked_until_the_last_reread(api):
         until(lambda: not api.queue)
         doc = next(e["doc"] for e in api.read_events()["events"] if e["type"] == "done") | {"doc_name": "갑"}
         api.reread(doc, "")
-        with as_(EUL):
+        with as_(GAP, "w2"):
             api.reread(doc, "")
         api.step.release()
         until(lambda: len(api.queue) == 1)

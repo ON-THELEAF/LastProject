@@ -10,7 +10,7 @@ import pypdfium2 as pdfium
 import pytest
 
 from Fuc.read_pipeline import read_pipeline as rp
-from test_browser_save import field, files, site  # noqa: F401
+from test_browser_save import field, files, own, site  # noqa: F401
 from test_redact import _src
 
 RRN, PHONE, ACCOUNT = "900101-1234567", "010-1234-5678", "110-234-567890"
@@ -23,7 +23,7 @@ def ask(site, name, **b):
 
 @pytest.fixture
 def docs(site):
-    d = {"source": ["a.png"], "files": ["a.png"], "doc_name": "시험 양식", "new_type": False, "json_path": str(site.out / "a.json"),
+    d = {"source": ["a.png"], "files": ["a.png"], "doc_name": "시험 양식", "new_type": False, "json_path": own(site, site.out / "a.json"),
          "fields": [field("주민등록번호", RRN), field("연락처", PHONE), field("계좌번호", ACCOUNT)]}
     return [d]
 

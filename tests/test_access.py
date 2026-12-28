@@ -9,10 +9,10 @@ from test_browser_save import site  # noqa: F401
 
 def test_every_public_function_has_a_level():
     public = {n for n, f in vars(web_api.Api).items() if not n.startswith("_") and callable(f)}
-    assert public - {"save_upload"} | {"upload"} == set(ACCESS)
+    assert public - {"save_upload", "forget_uploads"} | {"upload"} == set(ACCESS)      # forget_uploads는 서버만 부른다
 
 
-@pytest.mark.parametrize("name", ["undo", "save_upload"])
+@pytest.mark.parametrize("name", ["undo", "save_upload", "forget_uploads"])
 def test_functions_not_in_the_table_are_404(site, name):
     r, data = site(name, {"field": {}, "batch": "b", "name": "a", "data": ""})
     assert r.status == 404 and "없는 기능" in data.decode("utf-8")

@@ -50,10 +50,16 @@ def site(tmp_path, monkeypatch):
     server.server_close()
 
 
+def own(site, path):
+    """이 계정이 읽은 결과로 적어 둔다(읽기를 거치지 않는 시험용)."""
+    site.api.results[str(path)] = web_api.Result(web_api._me()[0], "x")
+    return str(path)
+
+
 @pytest.fixture
 def docs(site):
     path = site.out / "a.json"
-    d = {"source": ["a.png"], "files": [str(web_api.UPLOADS / "a.png")], "doc_name": "시험 양식", "new_type": False, "json_path": str(path),
+    d = {"source": ["a.png"], "files": [str(web_api.UPLOADS / str(web_api._me()[0]) / "a.png")], "doc_name": "시험 양식", "new_type": False, "json_path": own(site, path),
          "fields": [field("성명", "김하늘"), field("주민등록번호", "840309-1472323")]}
     path.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     return [d]
@@ -143,8 +149,9 @@ def test_rereading_doc_is_refused_until_done(site, docs, monkeypatch):
 def test_trial_is_counted_only_when_screen_says_saved(site, docs):
     site("export_file", body(site, docs))
     assert left() == 5
-    web_api.UPLOADS.mkdir()
-    (web_api.UPLOADS / "a.png").write_text("원본")
+    original = web_api.Path(docs[0]["files"][0])
+    original.parent.mkdir(parents=True)
+    original.write_text("원본")
     docs = [{**docs[0], "fields": [{**f, "status": "confirmed"} for f in docs[0]["fields"]]}]
     r, data = site("exported", {"docs": docs})
     assert json.loads(data) == {"ok": None} and left() == 4

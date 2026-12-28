@@ -16,8 +16,7 @@ assert not offline.missing_models(_BASE / "models"), "models\\ 에 모델이 없
 offline.setup_offline(_BASE)
 
 import bridgedocs as bd  # noqa: E402,F401
-from access import Caller, caller  # noqa: E402
-from DB.accounts import Account  # noqa: E402
+from access import LOCAL, Caller, caller  # noqa: E402
 
 FONT = "C:/Windows/Fonts/malgun.ttf"
 
@@ -43,8 +42,8 @@ def make_docx(lines, path):
 
 @pytest.fixture(autouse=True)
 def _test_caller():
-    """Api를 직접 부르는 시험에도 부른 사람이 있게."""
-    token = caller.set(Caller(Account(1, "tester", "시험", "admin"), ""))
+    """Api를 직접 부르는 시험에도 부른 사람이 있게. HTTP로 부를 때와 같은 계정이라 올린 파일과 결과가 이어진다."""
+    token = caller.set(Caller(LOCAL, ""))
     yield
     caller.reset(token)
 

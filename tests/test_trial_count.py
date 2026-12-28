@@ -1,4 +1,5 @@
 """새 양식 시험 기간 세기(SPEC-020, 결정 92): 다 확인한 서로 다른 문서 5건에서 고친 칸이 없을 때만 끝난다. 값은 모두 가짜."""
+import contextvars
 import json
 import threading
 
@@ -27,13 +28,11 @@ class Office:
         """새로 읽은 문서(시험 기간이라 모든 칸이 확인 필요). content: 원본 파일 내용."""
         self.n += 1
         if files is None:
-            p = web_api.UPLOADS / f"올린 파일{self.n}.png"
-            p.parent.mkdir(exist_ok=True)
-            p.write_text(content or f"문서 {self.n}", encoding="utf-8")
-            files = [str(p)]
+            files = [self.api.save_upload("b", f"올린 파일{self.n}.png", (content or f"문서 {self.n}").encode())]
         d = {"source": ["a.png"], "files": files, "doc_name": form, "new_type": False, "json_path": str(self.out / f"{self.n}.json"),
              "fields": [{"key": k, "label": k, "kind": "text", "value": v, "status": "review", "reason": "", "page": 1}
                         for k, v in (("성명", "김하늘"), ("주소", "서울시 중구 세종대로 110"))]}
+        self.api.results[d["json_path"]] = web_api.Result(web_api._me()[0], "x")
         self.api.save_doc(d)
         return d
 
@@ -147,7 +146,7 @@ def parallel(o, calls):
     def run(docs):
         gate.wait()
         o.api.exported(json.loads(json.dumps(docs)))
-    ts = [threading.Thread(target=run, args=(c,)) for c in calls]
+    ts = [threading.Thread(target=contextvars.copy_context().run, args=(run, c)) for c in calls]
     [t.start() for t in ts]
     [t.join() for t in ts]
 

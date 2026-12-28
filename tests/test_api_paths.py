@@ -10,7 +10,7 @@ from PIL import Image
 
 import web_api
 import web_app
-from test_browser_save import field, site  # noqa: F401
+from test_browser_save import field, own, site  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,7 +35,7 @@ def outside(tmp_path, monkeypatch, site):
 
 def doc(site, files):
     return {"source": ["a"], "files": [str(f) for f in files], "doc_name": "시험 양식", "new_type": False,
-            "json_path": str(site.out / "a.json"), "fields": [field("성명", "김하늘")]}
+            "json_path": own(site, site.out / "a.json"), "fields": [field("성명", "김하늘")]}
 
 
 @pytest.mark.parametrize("name,body", [

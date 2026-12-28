@@ -8,6 +8,7 @@ import base64
 import html
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -17,6 +18,7 @@ from datetime import datetime
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtCore import Qt
 
@@ -51,6 +53,12 @@ class Inbox:
     polled: float = field(default_factory=time.monotonic)      # 화면이 마지막으로 물은 때
 
 
+class Result(NamedTuple):
+    """읽은 결과의 주인."""
+    owner: int      # 계정 번호
+    id: str
+
+
 def _me() -> tuple[int, str]:
     who = caller.get()
     return who.account.id, who.window
@@ -61,7 +69,9 @@ class Api:
         self.svc = svc
         self.inbox: dict[tuple[int, str], Inbox] = {}      # (계정, 창)마다 읽기 작업 소식
         self.queue: list = []                 # 끝나지 않은 읽기 작업(ReadJob). 맨 앞만 읽고 뒤는 기다린다
-        self._turn = threading.Condition()    # inbox·queue·_ocr_busy는 이것을 잡고 바꾼다
+        # shortcut: 끄면 사라진다(지금은 다시 열 수 없다), 다시 열기(FEAT-027)를 만들 때 DB로 옮긴다
+        self.results: dict[str, Result] = {}      # 읽기가 끝난 결과의 json_path마다
+        self._turn = threading.Condition()    # inbox·queue·results·_ocr_busy는 이것을 잡고 바꾼다
         self._ocr_busy = False                # 읽기가 아닌 일(가린 사본·빈 서식)이 OCR을 쓰는 중
         self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
         # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
@@ -71,7 +81,7 @@ class Api:
     def save_upload(self, batch: str, name: str, data: bytes) -> str:
         batch = "".join(c for c in batch if c.isalnum())[:40] or uuid.uuid4().hex
         name = Path(name).name.strip() or "file"         # 경로 글자를 빼서 작업 폴더 밖에 못 쓰게
-        folder = UPLOADS / batch
+        folder = UPLOADS / str(_me()[0]) / batch
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / name
         try:
@@ -80,6 +90,10 @@ class Api:
         except FileExistsError:         # 이름이 같은 다른 파일: 앞 문서를 덮어쓰지 않게 폴더를 따로 쓴다
             return self.save_upload(uuid.uuid4().hex, name, data)
         return str(target)
+
+    def forget_uploads(self, account_id: int) -> None:
+        """이 계정이 올린 원본을 지운다. 서버만 부른다(화면이 부르는 표에 없음)."""
+        shutil.rmtree(UPLOADS / str(account_id), ignore_errors=True)
 
     # ── 상태 ──
     def status(self) -> dict:
@@ -131,8 +145,13 @@ class Api:
                 job.left -= docs
                 if docs:        # 기다리는 창에 앞의 문서 수를 다시 알린다
                     self._turn.notify_all()
+
+        def done(d: dict) -> None:
+            with self._turn:        # 소식보다 먼저: 화면이 받자마자 저장해도 주인을 안다. 다시 읽기는 처음의 주인과 id를 지킨다
+                self.results.setdefault(d["json_path"], Result(job.owner[0], secrets.token_hex()))
+                add({"type": "done", "doc": d}, 1)
         job.progress.connect(lambda t: add({"type": "progress", "text": t}), Qt.DirectConnection)
-        job.doc_done.connect(lambda d: add({"type": "done", "doc": d}, 1), Qt.DirectConnection)
+        job.doc_done.connect(done, Qt.DirectConnection)
         job.doc_failed.connect(lambda n, r: add({"type": "failed", "name": n, "reason": r, "files": [str(p) for p in job.current]}, 1 if job.current else 0), Qt.DirectConnection)
         job.skipped.connect(lambda fs: add({"type": "skipped", "files": fs}, 1), Qt.DirectConnection)
         job.finished.connect(lambda a, b: end.update(ok=a, fail=b), Qt.DirectConnection)
@@ -249,21 +268,25 @@ class Api:
         self.svc.save_unpicked(off)
 
     def _check_result_path(self, doc: dict) -> None:
-        """화면이 보낸 저장 자리가 결과 폴더의 JSON일 때만 덮어쓴다(다른 파일을 망가뜨리지 않게)."""
+        """화면이 보낸 저장 자리가 결과 폴더의 JSON이고 이 직원이 읽은 결과일 때만 쓴다(다른 파일이나 남의 결과를 망가뜨리지 않게)."""
         p = _plain(doc["json_path"])
         if p.parent != _plain(self.svc.default_out_dir()) or p.suffix != ".json":
             raise ValueError("결과 폴더 밖에는 저장할 수 없어요")
+        result = self.results.get(doc["json_path"])
+        if result is None or result.owner != _me()[0]:      # 없는 것과 남의 것을 같은 문구로: 남의 결과가 있는지 알리지 않는다
+            raise ValueError("이 계정으로 읽은 문서가 아니에요 — 문서를 다시 넣어 읽어 주세요")
 
     def save_doc(self, doc: dict) -> None:
         self._check_result_path(doc)
+        self._uploaded(doc["files"])        # 남의 원본 경로가 내 결과에 적혀 남지 않게
         self.svc.save_doc(doc)
 
     # ── 양식 등록(FEAT-038·SPEC-020). shortcut: 지금은 누구나 등록할 수 있다, 로그인(FEAT-034)이 들어가면 관리자만 ──
     @staticmethod
     def _uploaded(files: list[str]) -> list[Path]:
-        """화면이 보낸 경로 중 올린 파일만 연다(이 PC의 다른 파일을 열거나 지우지 못하게)."""
+        """화면이 보낸 경로 중 이 직원이 올린 파일만 연다(이 PC의 다른 파일이나 남의 파일을 열거나 지우지 못하게)."""
         paths = [_plain(f) for f in files]
-        if not paths or not all(p.is_relative_to(_plain(UPLOADS)) for p in paths):
+        if not paths or not all(p.is_relative_to(_plain(UPLOADS / str(_me()[0]))) for p in paths):
             raise ValueError("올린 파일만 쓸 수 있어요")
         return paths
 
@@ -346,7 +369,7 @@ class Api:
     def exported(self, docs: list[dict]) -> None:
         """브라우저가 저장을 끝냈다고 알림: 이때 시험 기간을 센다(취소·실패하면 부르지 않음)."""
         for d in docs:
-            self._check_result_path(d)       # 이 서버가 읽은 결과만 센다
+            self._check_result_path(d)       # 이 직원이 읽은 결과만 센다
             self._uploaded(d["files"])
         self.svc.count_trials(docs)
 
