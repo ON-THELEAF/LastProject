@@ -10,14 +10,15 @@ from test_browser_save import site  # noqa: F401
 
 def test_every_public_function_has_a_level():
     public = {n for n, f in vars(web_api.Api).items() if not n.startswith("_") and callable(f)}
-    ours = {"upload", "session", "login", "first_admin", "logout"}      # 쿠키나 머리글이 필요해 web_app이 처리한다
+    ours = {"upload", "session", "login", "first_admin", "logout", "change_password"}      # 쿠키나 머리글이 필요해 web_app이 처리한다
     assert public - {"save_upload", "forget_uploads", "take_back"} | ours == set(ACCESS)      # forget_uploads와 take_back은 서버만 부른다
 
 
 def test_who_can_call_what():
     """관리자 기능이 직원 줄로 잘못 옮겨지거나 로그인 없이 열리는 것이 생기지 않게 이름을 그대로 적는다."""
     assert {n for n, who in ACCESS.items() if who == "admin"} == {
-        "blank_form", "propose_form", "form_texts", "register_form", "delete_form", "add_template", "remove_template"}
+        "blank_form", "propose_form", "form_texts", "register_form", "delete_form", "add_template", "remove_template",
+        "accounts", "add_account", "set_role", "reset_password", "delete_account"}
     assert {n for n, who in ACCESS.items() if who == "open"} == {"session", "login", "first_admin"}
 
 

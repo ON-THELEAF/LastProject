@@ -24,6 +24,7 @@
 - **그다음부터:** `BridgeDocs 실행.bat`만 누른다. 켤 때마다 GitHub에서 최신 코드를 받고(`git pull`), 바뀐 게 있으면 패키지·화면을 다시 빌드한 뒤 실행한다. 내 수정을 팀원에게 주려면 커밋하고 `git push`.
 - 소스로(GPU PC): `BridgeDocs 실행.bat` 또는 `python SERVER\web_app.py` (먼저 `Front` 폴더에서 `npm install` → `npm run build`로 `Front/dist/`를 만든다. 화면을 고치면 다시 `npm run build`)
 - 처음 켜면 첫 관리자 계정을 만들고, 그다음부터는 켤 때마다 로그인한다. 계정은 `새 문서 종류.json` 옆의 `사무소.db`에 있다(커밋하지 않음)
+- 관리자가 비밀번호를 잊었으면 이 PC에서 `python SERVER\reset_admin.py <아이디>`(새 비밀번호는 실행한 뒤에 묻는다. 프로그램이 켜져 있어도 된다)
 - 엔진 구조·결과 형식: [`Fuc/README.md`](Fuc/README.md) (명령줄 실행 `bridgedocs.py run`은 2026-12-02에 지웠다)
 
 ## 시스템 구조

@@ -8,7 +8,8 @@ type ReaderEvent =
   | { type: "done"; doc: Doc }
   | { type: "failed"; name: string; reason: string; files: string[] }
   | { type: "skipped"; files: string[] }
-  | { type: "finished"; ok: number; fail: number };
+  | { type: "finished"; ok: number; fail: number }
+  | { type: "dropped" }; // 서버가 되돌린 읽기의 자리. 할 일이 없다
 
 // 읽기·칸 고르기·확인·내보내기가 같은 문서를 본다(화면을 옮겨도 남게 App이 들고 있음).
 export function useReaderStore() {

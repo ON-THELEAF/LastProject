@@ -1,6 +1,6 @@
 // 세션이 끝났을 때 기다렸다가 다시 보내기. node tests/relogin.check.ts
 import assert from "node:assert/strict";
-import { call, callFile, endSession, isUploading, onSessionEnd, pollStatus, renewWindow, retryAfterLogin, setUser, upload } from "../src/api.ts";
+import { call, callFile, deleteOwnAccount, endSession, isUploading, onSessionEnd, pollStatus, renewWindow, retryAfterLogin, setUser, upload } from "../src/api.ts";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const reply = (status: number, body: object = { ok: status }) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -133,6 +133,20 @@ assert.equal(sent[0].user, "박직원");
   assert.equal(told, false);
   globalThis.fetch = real;
 }
+
+// 내 계정을 지운 답은, 그사이 상태 확인이 401을 받아 로그인을 물어도 기다리지 않고 온다(지운 계정으로는 다시 로그인할 수 없다)
+start("박직원");
+hold = new Promise((r) => (free = r));
+const gone = deleteOwnAccount(1);
+hold = null;
+cookie = "";
+void pollStatus();
+await settle();
+free();
+await gone;
+assert.deepEqual([asked, sent[0].name, sent[0].body], [1, "delete_account", '{"id":1}']);
+renewWindow();
+asked = 0;
 
 // 새로 로그인한 사람의 세션이 끝나면 다시 묻는다
 cookie = "";

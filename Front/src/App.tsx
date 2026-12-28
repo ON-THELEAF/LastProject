@@ -10,6 +10,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Text } from "@astryxdesign/core/Text";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
+import { AccountManager, ChangePassword, ROLE } from "./admin";
 import { call, DATA_EXT, endSession, isUploading, pollStatus, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
 import { ExportPage } from "./export";
@@ -32,8 +33,10 @@ const MENU: [Screen, string][] = [
 ];
 type ServerStatus = { models_ok: boolean; message: string };
 
-export default function App({ user, onLogout }: { user: User; onLogout: () => void }) {
-  const [screen, setScreen] = useState<Screen>("home");
+export default function App({ user, onLogout, onUser }: { user: User; onLogout: () => void; onUser: (user: User) => void }) {
+  const admin = user.role === "admin";
+  const [shown, setScreen] = useState<Screen>("home");
+  const screen = shown === "admin" && !admin ? "home" : shown; // 관리 화면을 보다가 직원이 됐다
   const [templates, setTemplates] = useState<Template[]>([]);
   const [server, setServer] = useState<ServerStatus | null>(null); // null = 연결 안 됨
   const store = useReaderStore();
@@ -118,6 +121,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
     }
   };
 
+  const [changingPassword, setChangingPassword] = useState(false);
   const [source, setSource] = useState<Doc>(); // 등록할 문서(없으면 빈 서식 파일)
   const [registered, setRegistered] = useState<string[]>([]); // 양식으로 등록한 문서(json_path)
   const [shelf, setShelf] = useState("forms");
@@ -132,7 +136,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
         <TopNav
           label="주 메뉴"
           heading={<Heading level={3}>BridgeDocs</Heading>}
-          startContent={MENU.map(([s, label]) => (
+          startContent={[...MENU, ...(admin ? [["admin", "관리"] as [Screen, string]] : [])].map(([s, label]) => (
             <TopNavItem
               key={s}
               label={label}
@@ -141,10 +145,11 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
             />
           ))}
           endContent={
-            <HStack gap={3} vAlign="center">
-              <VStack maxWidth={200}>
-                <Text maxLines={1}>{`${user.name} (${user.role === "admin" ? "관리자" : "직원"})`}</Text>
+            <HStack gap={2} vAlign="center">
+              <VStack maxWidth={140}>
+                <Text maxLines={1}>{`${user.name} (${ROLE[user.role]})`}</Text>
               </VStack>
+              <Button label="비밀번호 바꾸기" size="sm" onClick={() => setChangingPassword(true)} />
               <Button label="로그아웃" size="sm" isLoading={loggingOut} onClick={() => (dirty.current || hasWork.current || store.waiting.length || isUploading() ? setAsking(true) : logout())} />
               <Status variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />
             </HStack>
@@ -155,7 +160,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
       {screen === "home" && <Home go={go} route={route} />}
       {screen === "reader" && <Reader go={go} store={store} blocked={server && !server.models_ok ? server.message : ""} />}
       {screen === "pick" && <Pick go={go} store={store} />}
-      {screen === "verify" && <Verify go={go} store={store} admin={user.role === "admin"} registered={registered} onRegister={register} />}
+      {screen === "verify" && <Verify go={go} store={store} admin={admin} registered={registered} onRegister={register} />}
       {screen === "export" && <ExportPage go={go} store={store} />}
       {screen === "documents" && (
         <Layout
@@ -169,11 +174,13 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
           }
           content={
             <LayoutContent padding={0}>
-              {shelf === "forms" ? <FormList admin={user.role === "admin"} onRegister={() => register()} /> : <DocumentManager admin={user.role === "admin"} templates={templates} refresh={refreshTemplates} />}
+              {shelf === "forms" ? <FormList admin={admin} onRegister={() => register()} /> : <DocumentManager admin={admin} templates={templates} refresh={refreshTemplates} />}
             </LayoutContent>
           }
         />
       )}
+      {screen === "admin" && <AccountManager user={user} saved={store.saved} onRole={(role) => onUser({ ...user, role })} onDeleted={onLogout} />}
+      {changingPassword && <ChangePassword onClose={() => setChangingPassword(false)} onDone={() => report("비밀번호를 바꿨어요")} />}
       {screen === "register" && (
         <Register
           doc={source}

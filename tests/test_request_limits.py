@@ -67,8 +67,8 @@ def test_chunked_request_is_411(site, length):
     assert status == 411 and body["error"]
 
 
-@pytest.mark.parametrize("name", ["session", "login", "first_admin"])
-def test_functions_without_login_take_only_4kb(site, name):
+@pytest.mark.parametrize("name", ["session", "login", "first_admin", "add_account", "reset_password", "change_password"])
+def test_functions_without_login_or_with_password_take_only_4kb(site, name):
     status, body = raw(site, name, 4097)
     assert status == 413 and "4KB" in body["error"] and "문서" not in body["error"]
     assert raw(site, name, 4096, b"{}".ljust(4096))[0] == 200

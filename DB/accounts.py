@@ -180,6 +180,12 @@ def _account(db, account_id):
     return Account(*row)
 
 
+def _check_admin(db, by):
+    """by: 이 일을 시킨 계정 번호. 권한을 확인하고 저장하는 사이에 지워졌거나 직원이 됐으면 하지 않는다. None이면 프로그램이 직접 부른 것."""
+    if by is not None and not db.execute("SELECT 1 FROM accounts WHERE id = ? AND role = 'admin'", (by,)).fetchone():
+        raise ValueError("관리자만 할 수 있어요")
+
+
 def _keep_an_admin(db):
     if not db.execute("SELECT 1 FROM accounts WHERE role = 'admin'").fetchone():
         raise ValueError("마지막 관리자는 지우거나 직원으로 바꿀 수 없어요")
@@ -195,13 +201,14 @@ def list_accounts():
         return [Account(*row) for row in db.execute("SELECT id, login_id, name, role FROM accounts ORDER BY id")]
 
 
-def add_account(login_id, name, role, password, first=False):
+def add_account(login_id, name, role, password, first=False, by=None):
     """first=True: 계정이 0개일 때만 첫 관리자를 만든다."""
     login_id, name, role, password = _login_id(login_id), _name(name), _role(role), _password(password)
     if first and role != "admin":
         raise ValueError("첫 계정은 관리자여야 해요")
     salt, pw_hash = _salted(password)
     with connect(write=True) as db:
+        _check_admin(db, by)
         if first and db.execute("SELECT 1 FROM accounts").fetchone():
             raise ValueError("이미 계정이 있어요 — 로그인하세요")
         if db.execute("SELECT 1 FROM accounts WHERE login_id = ?", (login_id,)).fetchone():
@@ -211,21 +218,23 @@ def add_account(login_id, name, role, password, first=False):
         return Account(made.lastrowid, login_id, name, role)
 
 
-def set_role(account_id, role):
+def set_role(account_id, role, by=None):
     role = _role(role)
     with connect(write=True) as db:
+        _check_admin(db, by)
         _account(db, account_id)
         db.execute("UPDATE accounts SET role = ? WHERE id = ?", (role, account_id))
         _keep_an_admin(db)
 
 
-def reset_password(account_id, password):
+def reset_password(account_id, password, by=None):
     """관리자가 새 비밀번호를 정한다. 그 계정의 세션을 모두 끊고 잠금을 푼다."""
     password = _password(password)
     with connect() as db:
         _account(db, account_id)
     salt, pw_hash = _salted(password)
     with connect(write=True) as db:
+        _check_admin(db, by)
         login_id = _account(db, account_id).login_id
         db.execute("UPDATE accounts SET salt = ?, pw_hash = ? WHERE id = ?", (salt, pw_hash, account_id))
         db.execute("DELETE FROM sessions WHERE account_id = ?", (account_id,))
@@ -248,8 +257,9 @@ def change_password(account_id, old, new, keep_token):
             db.execute("DELETE FROM login_fails WHERE login_id = ?", (login_id,))
 
 
-def delete_account(account_id):
+def delete_account(account_id, by=None):
     with connect(write=True) as db:
+        _check_admin(db, by)
         _account(db, account_id)
         db.execute("DELETE FROM accounts WHERE id = ?", (account_id,))      # 세션도 함께 지워진다(CASCADE)
         _keep_an_admin(db)

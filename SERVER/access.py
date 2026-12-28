@@ -15,8 +15,9 @@ caller: ContextVar[Caller] = ContextVar("caller")      # 기본값 없음: 정�
 
 _STAFF = ("status upload preview_groups read_start reread read_events cancel_all cancel_current form_names page_images "
           "decide decide_all value_problem parse_value save_doc unpicked save_unpicked export_sheets export_file exported "
-          "masked_copy form_list list_templates logout")
+          "masked_copy form_list list_templates logout change_password")
 _OPEN = "session login first_admin"      # 로그인 전에 부른다
-_ADMIN = "blank_form propose_form form_texts register_form delete_form add_template remove_template"
+_ADMIN = ("blank_form propose_form form_texts register_form delete_form add_template remove_template "
+          "accounts add_account set_role reset_password delete_account")
 ACCESS: dict[str, Literal["open", "staff", "admin"]] = {
     **dict.fromkeys(_OPEN.split(), "open"), **dict.fromkeys(_STAFF.split(), "staff"), **dict.fromkeys(_ADMIN.split(), "admin")}

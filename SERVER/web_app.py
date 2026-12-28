@@ -27,7 +27,8 @@ from DB import accounts  # noqa: E402
 
 MAX_UPLOAD = 50 * 2**20      # 시험 문서 중 가장 큰 PDF 13.6MB, 휴대폰 사진 12.7MB
 MAX_JSON = 20 * 2**20      # 화면(api.ts)도 같은 값. 가장 큰 export_file은 쪽 글자 위치를 빼고 보낸다: 합성 200건이 최대 4.8MB(100쪽 빽빽), 빼지 않으면 10쪽×200건 26MB
-MAX_OPEN = 4 * 2**10      # 로그인하지 않은 사람도 보낼 수 있는 기능
+MAX_SMALL = 4 * 2**10      # 로그인하지 않은 사람도 보낼 수 있는 기능과 비밀번호를 받는 기능
+TAKES_PASSWORD = ("add_account", "reset_password", "change_password")
 LEAVES_WORK = ("upload", "read_start", "reread")      # 답한 뒤에도 원본이나 읽기가 서버에 남는 기능
 NEED_LOGIN = {"error": "로그인이 필요해요", "login": True}      # 401은 실행하지 않았을 때만 준다: 화면이 다시 로그인한 뒤 같은 요청을 다시 보낸다
 TOO_LATE = {"error": "처리하는 사이에 로그인이 끝났어요 — 다시 해 주세요"}
@@ -87,7 +88,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _limit(self, name: str) -> int:
         """이 기능이 받는 몸통의 한도. 받을 때와 거절해 버릴 때 모두 이것을 쓴다."""
-        return MAX_UPLOAD if name == "upload" else MAX_OPEN if ACCESS.get(name) == "open" else MAX_JSON
+        return MAX_UPLOAD if name == "upload" else MAX_SMALL if ACCESS.get(name) == "open" or name in TAKES_PASSWORD else MAX_JSON
 
     def _read(self, size: int) -> bytes | None:
         """몸통을 size만큼. 덜 오고 끝나거나 상대가 연결을 끊었으면 None(처리하지도 답하지도 않는다)."""
@@ -208,6 +209,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._forget_uploads(caller.get().account.id)
         self.api.cancel_all()
         self.new_cookie = "bd_session=; Max-Age=0"
+
+    def on_change_password(self, old: str, new: str) -> None:
+        accounts.change_password(caller.get().account.id, old, new, self._token())
 
     def _logged_out(self) -> bool:
         """이 요청을 처리하는 사이에 로그아웃했는지. 요청이 온 때를 기준으로 본다: 그사이 8시간이 지난 것은 로그아웃이 아니다."""

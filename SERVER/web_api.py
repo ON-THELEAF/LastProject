@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 # resolve: LOCALAPPDATA가 링크로 옮겨진 PC에서 엔진이 돌려주는 실제 경로와 글자가 같게
 UPLOADS = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BridgeDocs" / "uploads").resolve()
 INBOX_KEEP_SECONDS = 24 * 60 * 60
+RETRY_SECONDS = (0.2, 0.5, 1, 2, 5)      # 지우지 못한 원본을 다시 지울 때까지 쉬는 시간
 
 
 def docx_paragraphs(path: Path) -> list[str]:
@@ -103,15 +104,16 @@ class Api:
             return self.save_upload(uuid.uuid4().hex, name, data)
         return str(target)
 
-    def forget_uploads(self, account_id: int) -> None:
+    def forget_uploads(self, account_id: int, deleted: bool = False) -> None:
         """이 계정으로 로그인한 창이 하나도 없으면 읽기를 모두 취소하고 올린 원본과 소식을 지운다. 서버만 부른다(화면이 부르는 표에 없음).
+        deleted: 계정을 지웠다. 다시 로그인할 수 없으므로 결과의 주인 기록도 지운다.
         읽기가 멈춘 뒤에 지우며 기다리지 않고 돌아온다."""
         # 지울 것을 먼저 적고 세션을 본다: 그사이나 그 뒤에 다시 로그인해 올린 파일과 맡긴 읽기는 건드리지 않는다
         folders = list((UPLOADS / str(account_id)).glob("*"))
         with self._turn:
             jobs = [j for j in self.queue if j.owner[0] == account_id]
             boxes = [b for k, b in self.inbox.items() if k[0] == account_id]
-        if accounts.has_session(account_id):
+        if not deleted and accounts.has_session(account_id):
             return
 
         def run() -> None:
@@ -120,8 +122,14 @@ class Api:
                 self._turn.wait_for(lambda: not any(j in self.queue for j in jobs))
                 busy = {j.owner for j in self.queue}
                 self.inbox = {k: b for k, b in self.inbox.items() if k in busy or not any(b is x for x in boxes)}
-            for f in folders:
-                shutil.rmtree(f, ignore_errors=True)
+                if deleted:
+                    self.results = {p: r for p, r in self.results.items() if r.owner != account_id}
+            for wait in (0, *RETRY_SECONDS):      # 막 시작했다가 되돌린 읽기가 원본을 열고 있으면 Windows는 지우지 못한다
+                time.sleep(wait)
+                for f in folders:
+                    shutil.rmtree(f, ignore_errors=True)
+                if not any(f.exists() for f in folders):
+                    break
             if left := sum(f.exists() for f in folders):      # 이름에 사람 이름이 있을 수 있어 수만 적는다
                 log.warning("계정 %s이 올린 파일 폴더 %d개를 지우지 못했어요. 프로그램을 끝낼 때 다시 지워요", account_id, left)
         threading.Thread(target=run, daemon=True).start()
@@ -377,6 +385,25 @@ class Api:
 
     def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
         return self.svc.register_form(name, fields, anchors, remove)
+
+    # ── 계정 관리(FEAT-035). 관리자만(access.ACCESS) ──
+    def accounts(self) -> list[dict]:
+        return [a._asdict() for a in accounts.list_accounts()]
+
+    def add_account(self, login_id: str, name: str, role: str, password: str) -> None:
+        accounts.add_account(login_id, name, role, password, by=_me()[0])
+
+    def set_role(self, id: int, role: str) -> None:
+        accounts.set_role(id, role, by=_me()[0])
+
+    def reset_password(self, id: int, password: str) -> None:
+        if id == _me()[0]:      # 자리를 비운 관리자의 화면에서 지금 비밀번호를 모르고도 바꾸는 길이 되지 않게
+            raise ValueError("내 비밀번호는 위쪽의 [비밀번호 바꾸기]에서 바꾸세요")
+        accounts.reset_password(id, password, by=_me()[0])
+
+    def delete_account(self, id: int) -> None:
+        accounts.delete_account(id, by=_me()[0])
+        self.forget_uploads(id, deleted=True)
 
     # ── 내보내기 ──
     def export_sheets(self, docs: list[dict], shape: str, mask: dict | None = None) -> list[dict]:

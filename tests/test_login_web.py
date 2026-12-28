@@ -175,6 +175,7 @@ def test_logout_does_not_wait_and_keeps_new_uploads(api, monkeypatch):  # noqa: 
 
 def test_upload_that_cannot_be_removed_is_logged_without_its_name(site, monkeypatch, caplog):  # noqa: F811
     path = Path(site.api.save_upload("b", "김하늘 등본.png", b"x"))
+    monkeypatch.setattr(web_api, "RETRY_SECONDS", (0.01, 0.01))
     with open(path, "rb"), caplog.at_level(logging.WARNING):
         with accounts.connect(write=True) as db:
             db.execute("DELETE FROM sessions")
@@ -352,6 +353,19 @@ def test_taking_back_leaves_the_earlier_reading_of_the_window(reader, monkeypatc
     events = ask(site, "read_events", new[0], since=0)[1]["ok"]["events"]
     assert [e["doc"]["files"] for e in events if e["type"] == "done"] == [first["files"]]
     assert [e["type"] for e in events].count("finished") == 1
+
+
+def test_original_held_open_during_logout_is_removed_later(site, staff):  # noqa: F811
+    """로그아웃과 겹쳐 시작한 읽기가 원본을 열고 있으면 Windows는 지우지 못한다. 놓은 뒤에 다시 지운다."""
+    held, other = Path(site.api.save_upload("b", "a.png", b"x")), Path(site.api.save_upload("c", "b.png", b"x"))
+    with open(held, "rb"):
+        ask(site, "logout")
+        until(lambda: not other.exists())
+        ask(site, "login", "", login_id="admin", password=PASSWORD)
+        new = Path(site.api.save_upload("d", "c.png", b"x"))      # 그사이 다시 로그인해 올린 것은 지우지 않는다
+        time.sleep(0.3)
+    until(lambda: not held.exists())
+    assert uploaded() == [new]
 
 
 def test_session_that_runs_out_during_a_request_is_not_a_logout(site):  # noqa: F811

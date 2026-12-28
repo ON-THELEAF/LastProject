@@ -14,9 +14,9 @@ import { call, onSessionEnd, renewWindow, setUser } from "./api";
 export type User = { login_id: string; name: string; role: "admin" | "staff" };
 type Session = { user: User | null; first: boolean }; // first: 계정이 하나도 없어 첫 관리자를 만들 차례
 
-// 로그인한 뒤에만 children(App)을 만든다. leave: 로그아웃한 뒤 App을 없애 화면의 값을 지운다.
+// 로그인한 뒤에만 children(App)을 만든다. leave: 로그아웃한 뒤 App을 없애 화면의 값을 지운다. change: 내 역할이 바뀌었다.
 // 세션이 끝나면 App을 없애지 않고 가린 채 다시 로그인하게 한다: 확인하던 값은 화면에만 있다
-export function Gate({ children }: { children: (user: User, leave: () => void) => ReactNode }) {
+export function Gate({ children }: { children: (user: User, leave: () => void, change: (user: User) => void) => ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [resume, setResume] = useState<(() => void) | null>(null); // 세션이 끝나 기다리는 요청을 이어서 보내는 함수
   const [error, setError] = useState("");
@@ -39,7 +39,7 @@ export function Gate({ children }: { children: (user: User, leave: () => void) =
   if (session?.user)
     return (
       <>
-        <div hidden={!!resume}>{children(session.user, leave)}</div>
+        <div hidden={!!resume}>{children(session.user, leave, (user) => enter({ user, first: false }))}</div>
         {/* 창(dialog)이어야 한다: 가려진 App에 열린 창이 있으면 그 창 밖은 눌리지 않아 로그인할 수 없다 */}
         {resume && (
           <Dialog isOpen onOpenChange={() => {}} variant="fullscreen" purpose="required" aria-label="다시 로그인">

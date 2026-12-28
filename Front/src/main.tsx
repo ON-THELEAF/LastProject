@@ -15,7 +15,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <InternationalizationProvider locale="ko-KR" messages={{ "ko-KR": ko }}>
       <Theme theme={theme}>
-        <Gate>{(user, leave) => <App user={user} onLogout={leave} />}</Gate>
+        <Gate>{(user, leave, change) => <App user={user} onLogout={leave} onUser={change} />}</Gate>
       </Theme>
     </InternationalizationProvider>
   </React.StrictMode>,

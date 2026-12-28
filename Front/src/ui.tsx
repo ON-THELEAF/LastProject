@@ -10,6 +10,7 @@ export type Screen =
   | "export"
   | "documents"
   | "register"
+  | "admin"
   | "builder"
   | "data"
   | "template"
