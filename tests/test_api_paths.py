@@ -58,6 +58,12 @@ def test_uploaded_files_still_work(site, outside):
     assert ask(site, "reread", doc=doc(site, [path]), form="")["ok"] == 1
     Path(path).unlink()
     assert ask(site, "page_images", doc=doc(site, [path]))["ok"] == []        # 원본이 지워지면 전처럼 빈 목록
+    assert ask(site, "reread", doc=doc(site, [path]), form="")["error"] == "원본 파일이 없어 다시 읽을 수 없어요 — 파일을 다시 넣어 주세요"      # 서버의 폴더 경로를 보이지 않는다
+
+
+def test_tests_do_not_use_the_real_uploads_folder(tmp_path):
+    """Api()는 만들 때 이 폴더를 지운다: 프로그램을 켜 둔 채 시험해도 올린 원본이 남게."""
+    assert web_api.UPLOADS.is_relative_to(tmp_path)
 
 
 def test_word_form_is_added_only_from_upload(site, outside, tmp_path, monkeypatch):

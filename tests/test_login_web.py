@@ -226,6 +226,17 @@ def test_uploads_folder_is_the_real_path_behind_a_link(tmp_path):
     assert out.stdout.strip() == ascii(str(real.resolve() / "BridgeDocs" / "uploads"))
 
 
+def test_many_connections_at_once_can_wait(monkeypatch):
+    """대기 줄이 기본값 5면 연결이 몰릴 때 끊긴다."""
+    monkeypatch.setattr(web_app.Handler, "api", None)
+    server = web_app.start_server()
+    try:
+        assert server.request_queue_size == 128
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 # ── 로그아웃과 겹친 요청 ──
 @contextmanager
 def half_sent(site, name, body, **headers):  # noqa: F811

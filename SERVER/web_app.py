@@ -229,10 +229,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             traceback.print_exc()
 
 
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 128      # 기본값 5면 연결이 60개쯤 몰릴 때 끊긴다
+
+
 def start_server(api=None):
     Handler.api = api
     handler = functools.partial(Handler, directory=str(DIST))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)  # 0: 빈 포트를 고른다
+    server = Server(("127.0.0.1", 0), handler)  # 0: 빈 포트를 고른다
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

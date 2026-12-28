@@ -70,6 +70,12 @@ def docs(site):
     return [d]
 
 
+def put_original(docs):
+    original = web_api.Path(docs[0]["files"][0])
+    original.parent.mkdir(parents=True)
+    original.write_text("원본")
+
+
 def body(site, docs, shape="doc", force=False):
     r, data = site("export_sheets", {"docs": docs, "shape": shape})
     return {"docs": docs, "shape": shape, "force": force, "seen": json.loads(data)["ok"]}
@@ -138,6 +144,7 @@ def test_rereading_doc_is_refused_until_done(site, docs, monkeypatch):
             go.wait(10)
     monkeypatch.setattr(site.api.svc, "_check_read", lambda f: (f, []), raising=False)
     monkeypatch.setattr(site.api.svc, "_make_job", lambda *a: Job(), raising=False)
+    put_original(docs)
     b = body(site, docs)
     site.api.reread(docs[0], "")
     assert started.wait(5) and "다시 읽는 중" in error(site, b)
@@ -154,9 +161,7 @@ def test_rereading_doc_is_refused_until_done(site, docs, monkeypatch):
 def test_trial_is_counted_only_when_screen_says_saved(site, docs):
     site("export_file", body(site, docs))
     assert left() == 5
-    original = web_api.Path(docs[0]["files"][0])
-    original.parent.mkdir(parents=True)
-    original.write_text("원본")
+    put_original(docs)
     docs = [{**docs[0], "fields": [{**f, "status": "confirmed"} for f in docs[0]["fields"]]}]
     r, data = site("exported", {"docs": docs})
     assert json.loads(data) == {"ok": None} and left() == 4
@@ -187,6 +192,7 @@ def test_crashed_reread_does_not_block_saving_forever(site, docs, monkeypatch):
     svc = site.api.svc
     monkeypatch.setattr(svc, "_check_read", lambda f: (f, []), raising=False)
     monkeypatch.setattr(svc, "_make_job", lambda f, out, deskew, form: ReadJob(f, out, deskew, Engine(), process=process, form=form), raising=False)
+    put_original(docs)
     b = body(site, docs)
     site.api.reread(docs[0], "")
     for _ in range(100):

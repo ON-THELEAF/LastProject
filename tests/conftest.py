@@ -16,6 +16,7 @@ assert not offline.missing_models(_BASE / "models"), "models\\ 에 모델이 없
 offline.setup_offline(_BASE)
 
 import bridgedocs as bd  # noqa: E402,F401
+import web_api  # noqa: E402
 from access import Caller, caller  # noqa: E402
 from DB.accounts import Account  # noqa: E402
 
@@ -46,6 +47,7 @@ def make_docx(lines, path):
 def _test_caller(tmp_path, monkeypatch):
     """Api를 직접 부르는 시험에도 부른 사람이 있게. HTTP로 부를 때와 같은 계정이라 올린 파일과 결과가 이어진다."""
     monkeypatch.setenv("BD_CUSTOM", str(tmp_path / "양식.json"))      # 시험이 이 PC의 진짜 계정·양식 파일을 만들거나 고치지 않게
+    monkeypatch.setattr(web_api, "UPLOADS", tmp_path / "up")      # Api()는 만들 때 이 폴더를 지운다
     token = caller.set(Caller(ME, ""))
     yield
     caller.reset(token)

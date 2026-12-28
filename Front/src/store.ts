@@ -35,10 +35,17 @@ export function useReaderStore() {
     await call("save_doc", { doc });
     unsaved.current.delete(doc.json_path);
   };
-  // 맡긴 저장이 모두 끝나면. 실패한 문서는 지금 값으로 한 번 더 저장해 보고, 그래도 안 되면 그 이유로 실패한다
+  // 맡긴 저장이 모두 끝나면. 실패한 문서는 지금 값으로 한 번 더 모두 저장해 보고, 그래도 안 된 것이 있으면 첫 문서의 이름과 이유로 실패한다
   const saved = () => {
     const retry = saving.current.then(async () => {
-      for (const doc of latest.current.filter((d) => unsaved.current.has(d.json_path))) await save(doc);
+      const bad: string[] = [];
+      let reason = "";
+      for (const doc of latest.current.filter((d) => unsaved.current.has(d.json_path)))
+        await save(doc).catch((err) => {
+          bad.push(doc.source.join(", "));
+          reason ||= err instanceof Error ? err.message : String(err);
+        });
+      if (bad.length) throw new Error(`${bad[0]} ${bad.length > 1 ? `외 ${bad.length - 1}건을` : "문서를"} 저장하지 못했어요 — ${reason}`);
     });
     saving.current = retry.catch(() => {}); // 그사이 고친 값의 저장은 이 뒤에 간다: 옛 값이 덮어쓰지 않게
     return retry;

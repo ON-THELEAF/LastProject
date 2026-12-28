@@ -182,8 +182,9 @@ class Api:
         if form and form not in self.svc.custom_types():
             raise ValueError(f"'{form}' 양식이 없어요")
         result, who = self._check_result_path(doc), caller.get().account
-        self._uploaded(doc["files"])
-        ok, bad = self.svc._check_read(doc["files"])
+        paths = self._uploaded(doc["files"])
+        # _check_read는 모두 없으면 서버의 폴더 경로가 든 문구로 거절한다: 그 앞에서 본다
+        ok, bad = self.svc._check_read(doc["files"]) if all(p.is_file() for p in paths) else ([], paths)
         if bad:
             raise ValueError("원본 파일이 없어 다시 읽을 수 없어요 — 파일을 다시 넣어 주세요")
         job = self.svc._make_job(ok, self.svc.default_out_dir(), False, form)

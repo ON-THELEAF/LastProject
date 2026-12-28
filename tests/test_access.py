@@ -1,4 +1,6 @@
 """부를 수 있는 기능은 access.ACCESS 표 하나에만 있고, 요청마다 부른 사람이 정해졌다가 되돌아간다."""
+import time
+
 import pytest
 
 import web_api
@@ -43,5 +45,5 @@ def test_caller_is_set_for_the_request_only(site, monkeypatch, header, window):
     for _ in range(100):
         if len(after) == 2:
             break
-        web_app.threading.Event().wait(0.02)
+        time.sleep(0.02)
     assert seen == [Caller(ME, window, [])] and after == [None, None]
