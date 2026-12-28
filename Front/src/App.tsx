@@ -5,9 +5,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
-import { HStack } from "@astryxdesign/core/HStack";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { call, DATA_EXT, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
@@ -18,7 +16,7 @@ import { Pick } from "./pick";
 import { Reader } from "./read";
 import { Register } from "./register";
 import { useReaderStore } from "./store";
-import type { Screen } from "./ui";
+import { Status, type Screen } from "./ui";
 import { Verify } from "./verify";
 
 const READING: Screen[] = ["reader", "pick", "verify", "export"];
@@ -112,10 +110,7 @@ export default function App() {
             />
           ))}
           endContent={
-            <HStack gap={1} vAlign="center" className="status">
-              <StatusDot variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />
-              <span aria-hidden>{server ? "서버 온라인" : "서버 오프라인"}</span>
-            </HStack>
+            <Status variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />
           }
         />
       }

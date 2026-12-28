@@ -5,17 +5,26 @@ import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
-import { Layout, LayoutContent, LayoutHeader, LayoutPanel } from "@astryxdesign/core/Layout";
+import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { Table, pixel, proportional } from "@astryxdesign/core/Table";
+import { Table, pixel, proportional, useTableStickyColumns, type TablePlugin } from "@astryxdesign/core/Table";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, callFile, report, unreadText, withoutAnchors, type Doc, type Sheet } from "./api";
+import { call, callFile, report, STATUS_LABEL, unreadText, withoutAnchors, type Doc, type Sheet } from "./api";
 import { DEFAULT_MASK, MaskedCopy, MaskOptions, type Mask } from "./mask";
 import { saveFile } from "./saveFile";
 import type { ReaderStore } from "./store";
-import type { Go } from "./ui";
+import { Status, type Go } from "./ui";
+
+type Row = Record<string, string | number>;
+// 문서당 한 줄: 맨 뒤 "확인 필요 칸" 열에 적힌 칸 이름들로 그 칸을 칠한다
+// shortcut: 칸 이름에 ", "가 있으면 다른 칸도 칠할 수 있다(빠뜨리지는 않는다), 그런 양식이 생기면 서버가 칸 번호를 보내게
+const inList = (list: unknown, name: string) => `, ${list}, `.includes(`, ${name}, `);
+// 칠하기: 이 표시는 화면에만 있고 저장할 표(sheets)는 건드리지 않는다
+const paint = (isOpen: (row: Row, key: string) => boolean): TablePlugin<Row> => ({
+  transformBodyCell: (props, column, row) => (isOpen(row, column.key) ? { ...props, htmlProps: { ...props.htmlProps, className: `${props.htmlProps.className ?? ""} open`, title: STATUS_LABEL.review } } : props),
+});
 
 // 엑셀 새 파일로 저장(CSV·TXT·이어 붙이기는 다음 단계)
 export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
@@ -46,6 +55,8 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
       stop = true;
     };
   }, [docs, shape, mask]);
+  const width = table?.sheets.find((s) => s.name === tab)?.rows[0]?.length ?? table?.sheets[0]?.rows[0]?.length ?? 1;
+  const pinned = useTableStickyColumns<Row>(shape === "doc" ? { startKeys: ["c0"], endKeys: [`c${width - 1}`] } : {}); // 칸이 많아 옆으로 밀려도 파일 이름과 "확인 필요 칸"은 늘 보이게
   const sheets = table?.docs === docs && table.shape === shape && table.mask === mask ? table.sheets : null; // 지금 문서·모양·가리기로 만든 표가 아니면 보여 주지도 저장하지도 않는다
   const isRereading = (paths: string[]) => docs.some((d) => paths.includes(d.json_path));
   const rereading = isRereading(store.rereading); // 곧 바뀔 옛 값을 저장하지 않게(결정 80)
@@ -53,6 +64,13 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
 
   const sheet = sheets?.find((s) => s.name === tab) ?? sheets?.[0];
   const [head = [], ...rows] = sheet?.rows ?? [];
+  const last = `c${head.length - 1}`;
+  const data: Row[] = rows.map((r, i) => ({ id: i, ...Object.fromEntries(r.map((v, c) => [`c${c}`, v ?? ""])) }));
+  const names = head.slice(2, -1).map((h, c): [string, string] => [`c${c + 2}`, String(h)]); // 파일·문서 종류와 맨 뒤 열을 뺀 칸들
+  const openIn = (row: Row) => names.filter(([, name]) => inList(row[last], name)).map(([key]) => key);
+  const state = `c${head.indexOf("상태")}`;
+  const open = shape === "doc" ? data.reduce((n, r) => n + openIn(r).length, 0) : data.filter((r) => r[state] === STATUS_LABEL.review).length;
+  const statusCell = (row: Row) => <Status variant={row[state] === STATUS_LABEL.review ? "error" : row[state] === STATUS_LABEL.auto ? "neutral" : "success"} label={String(row[state])} />;
   const save = async () => {
     setAsking(false);
     setBusy(true);
@@ -74,9 +92,9 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     }
   };
   return (
-    <Layout
-      header={
-        <LayoutHeader hasDivider padding={3}>
+    <Layout>
+      <LayoutContent padding={6}>
+        <VStack gap={4}>
           <HStack hAlign="between" vAlign="center">
             <VStack gap={1}>
               <Heading level={2}>내보내기</Heading>
@@ -90,11 +108,27 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
               <Button label="엑셀로 저장" variant="primary" isLoading={busy} isDisabled={!sheets || rereading} onClick={() => (left || !mask.rrn ? setAsking(true) : save())} />
             </HStack>
           </HStack>
-        </LayoutHeader>
-      }
-      start={
-        <LayoutPanel width={240} hasDivider padding={4} label="저장 설정">
-          <VStack gap={5}>
+          {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
+          {result && <Banner status={result.ok ? "success" : "error"} title={result.title ?? (result.ok ? "저장했어요" : "저장하지 못했어요")} description={result.text} />}
+          {docs.some(unreadText) && (
+            <Banner
+              status="warning"
+              title="읽지 않은 쪽이 있는 문서가 있어요. 그 쪽에 적힌 값은 엑셀에 들어가지 않아요."
+              description={docs.filter(unreadText).map((d) => `${d.source.join(", ")}: ${unreadText(d)}`).join(" / ")}
+            />
+          )}
+          <Text color="secondary">
+            아래 표가 그대로 저장돼요. {mask.rrn && "주민등록번호·외국인등록번호는 뒷자리를 가리고, 번호 모양이 맞지 않으면 전체를 가려요. "}저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
+          </Text>
+          <MaskOptions
+            mask={mask}
+            isDisabled={busy}
+            onChange={(m) => {
+              setResult(null);
+              setMask(m);
+            }}
+          />
+          {!mask.rrn && <Banner status="error" title="주민·외국인등록번호를 가리지 않아요. 번호가 그대로 저장돼요." />}
           <HStack>
             <SegmentedControl
               label="표 모양"
@@ -109,33 +143,6 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
               <SegmentedControlItem value="field" label="칸당 한 줄" />
             </SegmentedControl>
           </HStack>
-          <MaskOptions
-            mask={mask}
-            isDisabled={busy}
-            onChange={(m) => {
-              setResult(null);
-              setMask(m);
-            }}
-          />
-          <Text color="secondary">
-            오른쪽 표가 그대로 저장돼요. {mask.rrn && "주민등록번호·외국인등록번호는 뒷자리를 가리고, 번호 모양이 맞지 않으면 전체를 가려요. "}저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
-          </Text>
-          </VStack>
-        </LayoutPanel>
-      }
-    >
-      <LayoutContent padding={4}>
-        <VStack gap={4}>
-          {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
-          {result && <Banner status={result.ok ? "success" : "error"} title={result.title ?? (result.ok ? "저장했어요" : "저장하지 못했어요")} description={result.text} />}
-          {docs.some(unreadText) && (
-            <Banner
-              status="warning"
-              title="읽지 않은 쪽이 있는 문서가 있어요. 그 쪽에 적힌 값은 엑셀에 들어가지 않아요."
-              description={docs.filter(unreadText).map((d) => `${d.source.join(", ")}: ${unreadText(d)}`).join(" / ")}
-            />
-          )}
-          {!mask.rrn && <Banner status="error" title="주민·외국인등록번호를 가리지 않아요. 번호가 그대로 저장돼요." />}
           {sheets && sheets.length > 1 && (
             <TabList value={sheet!.name} onChange={setTab} hasDivider aria-label="엑셀 시트">
               {sheets.map((s) => (
@@ -143,11 +150,18 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
               ))}
             </TabList>
           )}
-          <Table
+          {sheet && (
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <Status variant={open ? "error" : "success"} label={open ? `이 표에 확인 필요 ${open}칸` : "이 표에 확인 필요 칸 없음"} />
+              {open > 0 && shape === "doc" && <Text type="supporting">붉은 바탕이 확인 필요 칸이에요. 바탕색은 엑셀에는 들어가지 않아요.</Text>}
+            </HStack>
+          )}
+          <Table<Row>
             className="tabular-nums"
-            data={rows.map((r, i) => ({ id: i, ...Object.fromEntries(r.map((v, c) => [`c${c}`, v ?? ""])) }))}
-            columns={head.map((h, c) => ({ key: `c${c}`, header: String(h), width: shape === "doc" && c === head.length - 1 ? pixel(260) : proportional(1) }))}
+            data={data}
+            columns={head.map((h, c) => ({ key: `c${c}`, header: String(h), renderCell: shape === "field" && `c${c}` === state ? statusCell : undefined, width: shape === "doc" && c === head.length - 1 ? pixel(260) : proportional(1) }))}
             idKey="id"
+            plugins={{ open: paint((row, key) => shape === "doc" && (openIn(row).includes(key) || (key === last && !!row[last]))), pinned }}
             density="compact"
           />
         </VStack>

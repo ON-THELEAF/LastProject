@@ -11,16 +11,15 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Spinner } from "@astryxdesign/core/Spinner";
-import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, reasonText, report, reviewCount, STATUS_LABEL, unreadText, type Doc, type Field, type PageImage } from "./api";
 import type { ReaderStore } from "./store";
-import type { Go } from "./ui";
+import { Status, type Go } from "./ui";
 
 const DOUBLE_CLICK_MS = 500; // 윈도의 두 번 누르기 기본 간격
-const CROP_MAX_HEIGHT = 150; // 이름처럼 짧은 값이 화면을 다 차지하지 않게
+const CROP_HEIGHT = 56; // 칸이 바뀌어도 [승인]이 같은 자리에 있게 조각 자리의 높이는 늘 같다(index.css .doc)
 const isReview = (f: Field) => f.status === "review";
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
 const src = (img: PageImage) => `data:image/jpeg;base64,${img.src}`;
@@ -32,13 +31,10 @@ const nextReview = (fields: Field[], from: number) => {
 };
 const firstOf = (d?: Doc) => (d ? Math.max(0, nextReview(d.fields, -1)) : 0);
 
-const Status = ({ f }: { f: Field }) => (
+const FieldStatus = ({ f }: { f: Field }) => (
   <HStack gap={3} vAlign="center">
     <Text type="supporting">위치 출처 {f.source_of_box}</Text>
-    <HStack gap={1} vAlign="center" className="status">
-      <StatusDot variant={isReview(f) ? "error" : f.status === "auto" ? "neutral" : "success"} label={STATUS_LABEL[f.status]} />
-      <span aria-hidden>{STATUS_LABEL[f.status]}</span>
-    </HStack>
+    <Status variant={isReview(f) ? "error" : f.status === "auto" ? "neutral" : "success"} label={STATUS_LABEL[f.status]} />
   </HStack>
 );
 
@@ -76,7 +72,7 @@ function Crop({ f, img }: { f: Field; img?: PageImage }) {
   const w = b[2] - b[0] + pad * 2;
   const h = b[3] - b[1] + pad * 2;
   return (
-    <div className="crop" style={{ aspectRatio: `${w} / ${h}`, maxWidth: `${(CROP_MAX_HEIGHT * w) / h}px` }}>
+    <div className="crop" style={{ aspectRatio: `${w} / ${h}`, maxWidth: `${(CROP_HEIGHT * w) / h}px` }}>
       <img src={src(img)} alt={`문서에 적힌 ${f.label}`} style={{ width: pct(img.w, w), left: pct(pad - b[0], w), top: pct(pad - b[1], h) }} />
       <i className={isReview(f) ? "" : "ok"} style={{ left: pct(pad, w), top: pct(pad, h), width: pct(w - pad * 2, w), height: pct(h - pad * 2, h) }} />
     </div>
@@ -125,19 +121,13 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
         <dd>
           <HStack hAlign="between" vAlign="center">
             <Text type="label">{f.label}</Text>
-            <Status f={f} />
+            <FieldStatus f={f} />
           </HStack>
         </dd>
-        {f.line_box && img && (
-          <>
-            <dt>문서</dt>
-            <dd>
-              <Crop f={f} img={img} />
-            </dd>
-          </>
-        )}
+        <dt>문서</dt>
+        <dd className="doc">{f.line_box ? <Crop f={f} img={img} /> : <Text color="secondary">문서에서 이 값의 자리를 찾지 못했어요.</Text>}</dd>
         <dt>읽은 값</dt>
-        <dd>
+        <dd className="value">
           <Text type="large" weight="semibold">
             {f.value || "(빈 값)"}
           </Text>
@@ -156,16 +146,6 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
         )}
       </dl>
       <VStack gap={2} className="act">
-        {candidates.length > 0 && edit === null && !warn && (
-          <VStack gap={1}>
-            <Text type="supporting">다르게 읽은 값 — 문서와 같은 것을 누르면 그 값으로 확정돼요</Text>
-            <HStack gap={2} wrap="wrap">
-              {candidates.map((c) => (
-                <Button key={c} label={c} size="sm" isDisabled={busy} onClick={() => decide(c)} />
-              ))}
-            </HStack>
-          </VStack>
-        )}
         {warn ? (
           <Banner
             status="warning"
@@ -210,6 +190,16 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
             <HStack gap={2}>
               <Button label="고친 값 저장" variant="primary" onClick={save} />
               <Button label="닫기" onClick={() => setEdit(null)} />
+            </HStack>
+          </VStack>
+        )}
+        {candidates.length > 0 && edit === null && !warn && (
+          <VStack gap={1}>
+            <Text type="supporting">다르게 읽은 값 — 문서와 같은 것을 누르면 그 값으로 확정돼요</Text>
+            <HStack gap={2} wrap="wrap">
+              {candidates.map((c) => (
+                <Button key={c} label={c} size="sm" isDisabled={busy} onClick={() => decide(c)} />
+              ))}
             </HStack>
           </VStack>
         )}
@@ -446,7 +436,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
                 {leftover && need > 0 && <Banner status="warning" title={`직접 확인할 칸 ${need}개가 남았어요`} description="값이 비었거나, 형식이 맞지 않거나, 이름·주소를 다시 봐야 해서 한 번에 확정하지 않았어요." />}
                 <List density="compact" hasDividers className="cells">
                   {rows.map(([f, i]) => (
-                    <ListItem key={f.key} isSelected={i === selected} onClick={() => select(doc, i)} label={<span className="cell"><span>{f.label} </span><span>{f.value || "(빈 값)"}</span></span>} endContent={<Status f={f} />} />
+                    <ListItem key={f.key} isSelected={i === selected} onClick={() => select(doc, i)} label={<span className="cell"><span>{f.label} </span><span>{f.value || "(빈 값)"}</span></span>} endContent={<FieldStatus f={f} />} />
                   ))}
                 </List>
                 </>
