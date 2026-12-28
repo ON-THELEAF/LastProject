@@ -1,4 +1,4 @@
-// 변경 기록: 거르기를 바꾼 뒤 늦게 온 앞의 답은 버리고, [더 보기]는 이어 붙인다. node tests/audit.check.ts
+// 변경 기록: 거르기를 바꾼 뒤 늦게 온 앞의 답은 버리고, [더 보기]는 이어 붙이고, 줄 수를 알린다. 전·후 칸의 문구. node tests/audit.check.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -44,14 +44,18 @@ const render = async () => {
   at = 0;
   const tree = all(page.AuditLog!());
   effects.splice(0).forEach((run) => run());
-  return { one: (name: string, label?: string) => tree.find((n) => n.type.name === name && (!label || n.props.label === label)) };
+  return { one: (name: string, label?: string, role?: string) => tree.find((n) => n.type.name === name && (!label || n.props.label === label) && (!role || n.props.role === role)) };
 };
 const row = (id: number, more = {}) => ({ id, at: "2026-12-29T01:02:03", login_id: "a", name: "가", kind: "양식", action: "일", target: "", before: "", after: "", ...more });
 const ids = (view: Awaited<ReturnType<typeof render>>) => view.one("Table")?.props.data.map((r: { id: number }) => r.id);
+const lines = (view: Awaited<ReturnType<typeof render>>) => view.one("Text", undefined, "status")!.props.children;
+const button = {}, focused: string[] = [];
+Object.assign(globalThis, { document: { activeElement: null } });
 const people = [{ login_id: "a", name: "가" }];
 
 await render();
 let view = await render();
+assert.equal(lines(view), ""); // 알리는 자리는 처음부터 있어야 나중에 바뀐 글을 읽는다
 assert.equal(view.one("EmptyState"), undefined); // 아직 모를 때 "없어요"라고 하지 않는다
 view.one("Selector", "종류")!.props.onChange("계정");
 await render();
@@ -60,7 +64,8 @@ calls[1].answer({ rows: [row(9), row(8)], more: true, people });
 assert.deepEqual(ids(await render()), [9, 8]);
 calls[0].answer({ rows: [row(1)], more: false, people }); // 앞의 늦은 답
 view = await render();
-assert.deepEqual(ids(view), [9, 8]);
+assert.deepEqual([ids(view), lines(view)], [[9, 8], "기록 2줄까지 보여요. 뒤에 더 있어요."]);
+assert.equal(view.one("Table")!.props["aria-label"], "변경 기록");
 
 // 더 보기: 마지막 번호부터 이어 붙인다
 view.one("Button", "더 보기")!.props.onClick();
@@ -87,4 +92,30 @@ assert.equal(ids(view), undefined); // 앞의 거르기로 찾은 줄을 새 거
 calls[4].answer({ rows: [row(6)], more: false, people });
 calls[5].answer({ rows: [], more: false, people });
 view = await render();
-assert.deepEqual([calls[5].body.end, calls[5].body.before_id, ids(view), !!view.one("EmptyState"), view.one("Button", "더 보기")], ["2026-12-01", 0, undefined, true, undefined]);
+assert.deepEqual([calls[5].body.end, calls[5].body.before_id, ids(view), !!view.one("EmptyState"), view.one("Button", "더 보기"), lines(view)], ["2026-12-01", 0, undefined, true, undefined, "기록 0줄"]);
+
+// 마지막 쪽: 단추가 사라지므로, 단추에 있던 초점만 줄 수를 적은 곳으로 옮긴다
+for (const [place, want] of [[button, ["줄 수"]], [{}, []]] as [object, string[]][]) {
+  focused.length = 0;
+  view.one("Selector", "종류")!.props.onChange(want.length ? "양식" : "계정");
+  await render();
+  calls.at(-1)!.answer({ rows: [row(5)], more: true, people });
+  view = await render();
+  view.one("Button", "더 보기")!.props.ref.current = button;
+  view.one("Text", undefined, "status")!.props.ref.current = { focus: () => focused.push("줄 수") };
+  (globalThis as any).document.activeElement = place;
+  view.one("Button", "더 보기")!.props.onClick();
+  calls.at(-1)!.answer({ rows: [row(4)], more: false, people });
+  view = await render();
+  assert.deepEqual([focused, lines(view), view.one("Button", "더 보기")], [want, "기록 2줄을 모두 보여요.", undefined]);
+}
+
+// 전·후 칸: 값이 없는 결과 값 줄에만 안내를 보인다. 다시 읽은 줄의 양식 이름과 계정 줄은 그대로다
+const cells = (more: object) => ["before", "after"].map((key) => {
+  const cell = view.one("Table")!.props.columns.find((c: { key: string }) => c.key === key).renderCell(row(1, more));
+  return cell?.props?.children ?? cell;
+});
+const NOTE = "값은 결과 파일에만 있어요";
+assert.deepEqual(cells({ kind: "결과 값", action: "수정" }), [NOTE, NOTE]);
+assert.deepEqual(cells({ kind: "결과 값", action: "양식 바꿔 다시 읽기", before: "양식 모름", after: "위임장" }), ["양식 모름", "위임장"]);
+assert.deepEqual(cells({ kind: "계정", action: "계정 만들기", after: "직원" }), ["", "직원"]);

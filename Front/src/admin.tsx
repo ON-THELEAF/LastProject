@@ -268,7 +268,7 @@ const personText = (p: Person) => (p.name === p.login_id ? p.name : `${p.name} (
 // 결과 값의 전·후는 서버 DB에 없다. 양식을 바꿔 다시 읽은 줄에는 양식 이름이 있어 그대로 보인다
 const change = (key: "before" | "after") => (r: LogRow) => (r.kind === "결과 값" && !r.before && !r.after ? <Text type="supporting">값은 결과 파일에만 있어요</Text> : r[key]);
 const LOG_COLUMNS = [
-  { key: "at", header: "시각", width: pixel(104), renderCell: (r: LogRow) => r.at.replace("T", " ") },
+  { key: "at", header: "시각", width: pixel(128), renderCell: (r: LogRow) => r.at.replace("T", " ") },
   { key: "name", header: "사용자", width: pixel(130), renderCell: personText },
   { key: "kind", header: "종류", width: pixel(80) },
   { key: "action", header: "한 일", width: pixel(130) },
@@ -284,6 +284,8 @@ export function AuditLog() {
   const [people, setPeople] = useState<Person[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const count = useRef<HTMLElement>(null);
   const turn = useRef(0); // 마지막으로 보낸 요청. 거르기를 바꾼 뒤 늦게 온 앞의 답은 버린다
 
   const load = async (shown: LogRow[]) => {
@@ -294,6 +296,7 @@ export function AuditLog() {
       const { start = "", end = "", account, kind } = filter;
       const next = await call<LogPage>("audit_list", { start, end, account: account ?? "", kind: kind ?? "", before_id: shown.at(-1)?.id ?? 0 });
       if (mine !== turn.current) return;
+      if (!next.more && document.activeElement === more.current) count.current?.focus({ preventScroll: true }); // 단추가 사라져도 초점을 잃지 않게
       setPage({ rows: [...shown, ...next.rows], more: next.more });
       setPeople(next.people);
     } catch (err) {
@@ -323,10 +326,13 @@ export function AuditLog() {
           </HStack>
           {error && <Banner status="error" title={error} />}
           {page && !page.rows.length && <EmptyState title="변경 기록이 없어요" description={Object.values(filter).some(Boolean) ? "날짜, 사용자, 종류를 바꿔 보세요." : undefined} />}
-          {page && page.rows.length > 0 && <Table<LogRow> className="tabular-nums" data={page.rows} columns={LOG_COLUMNS} idKey="id" density="compact" verticalAlign="top" />}
+          {page && page.rows.length > 0 && <Table<LogRow> aria-label="변경 기록" className="tabular-nums" data={page.rows} columns={LOG_COLUMNS} idKey="id" density="compact" verticalAlign="top" />}
+          <Text ref={count} role="status" tabIndex={-1} type="supporting">
+            {!page ? "" : !page.rows.length ? "기록 0줄" : page.more ? `기록 ${page.rows.length}줄까지 보여요. 뒤에 더 있어요.` : `기록 ${page.rows.length}줄을 모두 보여요.`}
+          </Text>
           {page?.more && (
             <HStack hAlign="center">
-              <Button label="더 보기" isLoading={busy} onClick={() => load(page.rows)} />
+              <Button ref={more} label="더 보기" isLoading={busy} onClick={() => load(page.rows)} />
             </HStack>
           )}
         </VStack>
