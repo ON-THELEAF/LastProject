@@ -24,7 +24,7 @@ export const theme = defineTheme({
     "--color-border": "#d5dade",
     "--color-border-emphasized": "#a5afb8",
     // 읽은 값은 문서 조각과 글자끼리 견주게 크게
-    "--text-large-size": "22px",
+    "--text-large-size": "20px",
     "--radius-inner": "2px",
     "--radius-element": "2px",
     "--radius-container": "2px",
