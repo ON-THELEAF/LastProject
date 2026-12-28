@@ -3,6 +3,7 @@
 화면의 버튼은 /api/<이름>(web_api.Api의 메서드 중 access.ACCESS에 있는 것)을 부른다. 다른 사이트가 이 서버를 부르지 못하게
 Host가 127.0.0.1인지와 화면만 붙이는 X-BD 머리글을 확인한다(머리글이 붙은 다른 출처 요청은 브라우저가 막음).
 누가 불렀는지는 로그인하면 주는 쿠키로 요청마다 확인한다(DB/accounts.py).
+X-BD-User는 그 화면에 로그인한 아이디다. 같은 브라우저의 다른 창에서 다른 사람이 로그인해 쿠키가 바뀌었으면 로그인하지 않은 것으로 본다.
 """
 import functools
 import http.server
@@ -133,7 +134,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception:      # 계정을 확인하지 못하면 열어 주지 않는다
                 traceback.print_exc()
                 return self._refuse({"error": "계정 파일을 읽지 못했어요 — 잠시 뒤 다시 해 보세요"}, 500)
-            if not account:
+            if not account or unquote(self.headers.get("X-BD-User", account.login_id)) != account.login_id:
                 return self._refuse(NEED_LOGIN, 401)
             if ACCESS[name] == "admin" and account.role != "admin":
                 return self._refuse({"error": "관리자만 할 수 있어요"}, 403)

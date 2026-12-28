@@ -10,7 +10,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Text } from "@astryxdesign/core/Text";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, DATA_EXT, isUploading, report, type Doc, type PageImage, type Template } from "./api";
+import { call, DATA_EXT, endSession, isUploading, pollStatus, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
 import { ExportPage } from "./export";
 import { FormList } from "./forms";
@@ -48,7 +48,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
   }, [refreshTemplates]);
 
   useEffect(() => {
-    const check = () => call<ServerStatus>("status").then(setServer, () => setServer(null));
+    const check = () => pollStatus<ServerStatus>().then(setServer, () => setServer(null));
     check();
     const timer = setInterval(check, 10000);
     // 놓는 곳 밖에 떨어뜨린 파일을 브라우저가 열어 화면(읽은 문서)이 사라지는 것을 막는다
@@ -109,7 +109,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
         setAsking(true);
         return setLoggingOut(false);
       }
-      await call("logout");
+      await endSession();
       onLogout();
     } catch (err) {
       setLoggingOut(false);

@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -92,6 +93,18 @@ def test_cookie_without_screen_header_is_refused(site):  # noqa: F811
         for name in ("form_names", "session", "logout"):
             assert site(name, **headers)[0].status == 403
     assert ask(site, "form_names")[0].status == 200
+
+
+def test_screen_of_another_account_needs_login(site, staff):  # noqa: F811
+    """같은 브라우저의 창은 쿠키가 하나다. 앞사람 화면의 요청을 나중에 로그인한 사람 이름으로 처리하지 않는다."""
+    for name in ("form_names", "save_unpicked", "cancel_all", "logout"):
+        for old in ("admin", ""):
+            r, body = site(name, Cookie=staff, **{"X-BD-User": old})
+            assert (r.status, json.loads(body)) == NEED_LOGIN, name
+    assert site("form_names", Cookie=staff, **{"X-BD-User": "staff"})[0].status == 200       # 앞사람 화면의 로그아웃이 이 세션을 끝내지 않았다
+    accounts.add_account("김직원", "김직원", "staff", STAFF_PASSWORD)
+    korean = token_of(ask(site, "login", "", login_id="김직원", password=STAFF_PASSWORD)[0])
+    assert site("form_names", Cookie=korean, **{"X-BD-User": quote("김직원")})[0].status == 200
 
 
 def test_wrong_login_gives_no_cookie_and_locks(site):  # noqa: F811
