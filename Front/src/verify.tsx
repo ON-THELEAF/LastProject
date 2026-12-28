@@ -297,6 +297,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
   const need = reviewCount(doc);
   const canRegister = (d: Doc) => d.new_type && !reviewCount(d) && !registered.includes(d.json_path) && !store.rereading.includes(d.json_path);
   const rows = doc.fields.map((f, i) => [f, i] as const).filter(([f]) => show === "all" || isReview(f) === (show === "review"));
+  const now = rereading ? undefined : rows.find(([, i]) => i === selected)?.[0]; // 목록 위에 붙박아 보여 줄 칸
   const img = Array.isArray(images) ? images[page - 1] : undefined;
 
   return (
@@ -389,12 +390,25 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
         <LayoutPanel className="tabular-nums" width={430} hasDivider padding={0} isScrollable={false} label="인식된 정보">
           <Layout
             header={
-              <LayoutHeader hasDivider padding={3}>
+              <LayoutHeader hasDivider padding={0}>
+                {now && (
+                  <div className="now">
+                    <FieldCard
+                      key={`${doc.json_path}|${now.key}`}
+                      f={now}
+                      img={Array.isArray(images) ? images[(now.page ?? 1) - 1] : undefined}
+                      tooSoon={tooSoon}
+                      onDecided={(next) => moveOn(store.setField(doc.json_path, next), selected)}
+                    />
+                  </div>
+                )}
+                <div className="filter">
                 <SegmentedControl label="칸 거르기" value={show} onChange={setShow} layout="fill">
                   <SegmentedControlItem value="all" label={`전체 ${doc.fields.length}`} />
                   <SegmentedControlItem value="review" label={`확인 필요 ${need}`} />
                   <SegmentedControlItem value="done" label={`확정 ${doc.fields.length - need}`} />
                 </SegmentedControl>
+                </div>
               </LayoutHeader>
             }
             content={
@@ -405,21 +419,9 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
                 <>
                 {leftover && need > 0 && <Banner status="warning" title={`직접 확인할 칸 ${need}개가 남았어요`} description="값이 비었거나, 형식이 맞지 않거나, 이름·주소를 다시 봐야 해서 한 번에 확정하지 않았어요." />}
                 <List density="compact" hasDividers>
-                  {rows.map(([f, i]) =>
-                    i === selected ? (
-                      <li key={f.key}>
-                        <FieldCard
-                          key={`${doc.json_path}|${f.key}`}
-                          f={f}
-                          img={Array.isArray(images) ? images[(f.page ?? 1) - 1] : undefined}
-                          tooSoon={tooSoon}
-                          onDecided={(next) => moveOn(store.setField(doc.json_path, next), i)}
-                        />
-                      </li>
-                    ) : (
-                      <ListItem key={f.key} onClick={() => select(doc, i)} label={f.label} description={f.value || "(빈 값)"} endContent={<Status f={f} />} />
-                    ),
-                  )}
+                  {rows.map(([f, i]) => (
+                    <ListItem key={f.key} isSelected={i === selected} onClick={() => select(doc, i)} label={f.label} description={f.value || "(빈 값)"} endContent={<Status f={f} />} />
+                  ))}
                 </List>
                 </>
                 )}

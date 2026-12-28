@@ -5,7 +5,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
-import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
+import { Layout, LayoutContent, LayoutHeader, LayoutPanel } from "@astryxdesign/core/Layout";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Table, pixel, proportional } from "@astryxdesign/core/Table";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
@@ -74,9 +74,9 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     }
   };
   return (
-    <Layout>
-      <LayoutContent padding={6}>
-        <VStack gap={4}>
+    <Layout
+      header={
+        <LayoutHeader hasDivider padding={3}>
           <HStack hAlign="between" vAlign="center">
             <VStack gap={1}>
               <Heading level={2}>내보내기</Heading>
@@ -90,27 +90,11 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
               <Button label="엑셀로 저장" variant="primary" isLoading={busy} isDisabled={!sheets || rereading} onClick={() => (left || !mask.rrn ? setAsking(true) : save())} />
             </HStack>
           </HStack>
-          {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
-          {result && <Banner status={result.ok ? "success" : "error"} title={result.title ?? (result.ok ? "저장했어요" : "저장하지 못했어요")} description={result.text} />}
-          {docs.some(unreadText) && (
-            <Banner
-              status="warning"
-              title="읽지 않은 쪽이 있는 문서가 있어요. 그 쪽에 적힌 값은 엑셀에 들어가지 않아요."
-              description={docs.filter(unreadText).map((d) => `${d.source.join(", ")}: ${unreadText(d)}`).join(" / ")}
-            />
-          )}
-          <Text color="secondary">
-            아래 표가 그대로 저장돼요. {mask.rrn && "주민등록번호·외국인등록번호는 뒷자리를 가리고, 번호 모양이 맞지 않으면 전체를 가려요. "}저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
-          </Text>
-          <MaskOptions
-            mask={mask}
-            isDisabled={busy}
-            onChange={(m) => {
-              setResult(null);
-              setMask(m);
-            }}
-          />
-          {!mask.rrn && <Banner status="error" title="주민·외국인등록번호를 가리지 않아요. 번호가 그대로 저장돼요." />}
+        </LayoutHeader>
+      }
+      start={
+        <LayoutPanel width={280} hasDivider padding={4} label="저장 설정">
+          <VStack gap={5}>
           <HStack>
             <SegmentedControl
               label="표 모양"
@@ -125,6 +109,33 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
               <SegmentedControlItem value="field" label="칸당 한 줄" />
             </SegmentedControl>
           </HStack>
+          <MaskOptions
+            mask={mask}
+            isDisabled={busy}
+            onChange={(m) => {
+              setResult(null);
+              setMask(m);
+            }}
+          />
+          <Text color="secondary">
+            오른쪽 표가 그대로 저장돼요. {mask.rrn && "주민등록번호·외국인등록번호는 뒷자리를 가리고, 번호 모양이 맞지 않으면 전체를 가려요. "}저장한 파일은 암호화되거나 자동으로 지워지지 않으니 직접 관리하세요.
+          </Text>
+          </VStack>
+        </LayoutPanel>
+      }
+    >
+      <LayoutContent padding={4}>
+        <VStack gap={4}>
+          {rereading && <Banner status="info" title="양식을 바꿔 다시 읽는 중인 문서가 있어 아직 저장할 수 없어요. 끝나면 저장할 수 있어요." />}
+          {result && <Banner status={result.ok ? "success" : "error"} title={result.title ?? (result.ok ? "저장했어요" : "저장하지 못했어요")} description={result.text} />}
+          {docs.some(unreadText) && (
+            <Banner
+              status="warning"
+              title="읽지 않은 쪽이 있는 문서가 있어요. 그 쪽에 적힌 값은 엑셀에 들어가지 않아요."
+              description={docs.filter(unreadText).map((d) => `${d.source.join(", ")}: ${unreadText(d)}`).join(" / ")}
+            />
+          )}
+          {!mask.rrn && <Banner status="error" title="주민·외국인등록번호를 가리지 않아요. 번호가 그대로 저장돼요." />}
           {sheets && sheets.length > 1 && (
             <TabList value={sheet!.name} onChange={setTab} hasDivider aria-label="엑셀 시트">
               {sheets.map((s) => (
