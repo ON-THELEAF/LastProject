@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -267,7 +266,7 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
                           key={r.id}
                           label={r.label || "이름 없는 칸"}
                           description={r.box ? `${r.box.page}쪽` : "AI가 읽음, 늘 확인 필요"}
-                          endContent={<Badge variant={r.box ? "blue" : "purple"} label={r.box ? "상자" : "AI"} />}
+                          endContent={<Text type="supporting">위치 출처 {r.box ? "상자" : "AI"}</Text>}
                           onClick={() => select(r.id)}
                         />
                       ),

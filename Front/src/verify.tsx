@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -17,9 +16,10 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, reasonText, report, reviewCount, STATUS_LABEL, unreadText, type Doc, type Field, type PageImage } from "./api";
 import type { ReaderStore } from "./store";
-import type { Go } from "./ui";
+import { Status, type Go } from "./ui";
 
 const DOUBLE_CLICK_MS = 500; // 윈도의 두 번 누르기 기본 간격
+const CROP_HEIGHT = 56; // 칸이 바뀌어도 [승인]이 같은 자리에 있게 조각 자리의 높이는 늘 같다(index.css .doc)
 const isReview = (f: Field) => f.status === "review";
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
 const src = (img: PageImage) => `data:image/jpeg;base64,${img.src}`;
@@ -31,10 +31,10 @@ const nextReview = (fields: Field[], from: number) => {
 };
 const firstOf = (d?: Doc) => (d ? Math.max(0, nextReview(d.fields, -1)) : 0);
 
-const Badges = ({ f }: { f: Field }) => (
-  <HStack gap={1}>
-    <Badge variant={f.source_of_box === "AI" ? "purple" : "blue"} label={`위치 출처 ${f.source_of_box}`} />
-    <Badge variant={isReview(f) ? "error" : f.status === "auto" ? "neutral" : "success"} label={STATUS_LABEL[f.status]} />
+const FieldStatus = ({ f }: { f: Field }) => (
+  <HStack gap={3} vAlign="center">
+    <Text type="supporting">위치 출처 {f.source_of_box}</Text>
+    <Status variant={isReview(f) ? "error" : f.status === "auto" ? "neutral" : "success"} label={STATUS_LABEL[f.status]} />
   </HStack>
 );
 
@@ -72,7 +72,7 @@ function Crop({ f, img }: { f: Field; img?: PageImage }) {
   const w = b[2] - b[0] + pad * 2;
   const h = b[3] - b[1] + pad * 2;
   return (
-    <div className="crop" style={{ aspectRatio: `${w} / ${h}` }}>
+    <div className="crop" style={{ aspectRatio: `${w} / ${h}`, maxWidth: `${(CROP_HEIGHT * w) / h}px` }}>
       <img src={src(img)} alt={`문서에 적힌 ${f.label}`} style={{ width: pct(img.w, w), left: pct(pad - b[0], w), top: pct(pad - b[1], h) }} />
       <i className={isReview(f) ? "" : "ok"} style={{ left: pct(pad, w), top: pct(pad, h), width: pct(w - pad * 2, w), height: pct(h - pad * 2, h) }} />
     </div>
@@ -114,28 +114,38 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
     await decide(r.value);
   };
   return (
-    <Card ref={card} tabIndex={-1} padding={3} variant={isReview(f) ? "red" : "yellow"}>
-      <VStack gap={2}>
-        <HStack hAlign="between" vAlign="center">
-          <Text type="label">{f.label}</Text>
-          <Badges f={f} />
-        </HStack>
-        <Crop f={f} img={img} />
-        <Text type="large" weight="semibold">
-          {f.value || "(빈 값)"}
-        </Text>
-        {isReview(f) && <Text>확인 사유: {reasonText(f)}</Text>}
-        {f.read_value !== undefined && f.read_value !== f.value && <Text>처음 읽은 값: {f.read_value || "(빈 값)"}</Text>}
-        {candidates.length > 0 && edit === null && !warn && (
-          <VStack gap={1}>
-            <Text type="supporting">다르게 읽은 값 — 문서와 같은 것을 누르면 그 값으로 확정돼요</Text>
-            <HStack gap={2} wrap="wrap">
-              {candidates.map((c) => (
-                <Button key={c} label={c} size="sm" isDisabled={busy} onClick={() => decide(c)} />
-              ))}
-            </HStack>
-          </VStack>
+    <Card ref={card} tabIndex={-1} padding={0} variant={isReview(f) ? "red" : "yellow"}>
+      {/* 관공서 서식처럼: 왼쪽은 칸 이름, 오른쪽은 값 */}
+      <dl className="sheet">
+        <dt>칸</dt>
+        <dd>
+          <HStack hAlign="between" vAlign="center">
+            <Text type="label">{f.label}</Text>
+            <FieldStatus f={f} />
+          </HStack>
+        </dd>
+        <dt>문서</dt>
+        <dd className="doc">{f.line_box ? <Crop f={f} img={img} /> : <Text color="secondary">문서에서 이 값의 자리를 찾지 못했어요.</Text>}</dd>
+        <dt>읽은 값</dt>
+        <dd className="value">
+          <Text type="large" weight="semibold">
+            {f.value || "(빈 값)"}
+          </Text>
+        </dd>
+        {f.read_value !== undefined && f.read_value !== f.value && (
+          <>
+            <dt>처음 읽은 값</dt>
+            <dd>{f.read_value || "(빈 값)"}</dd>
+          </>
         )}
+        {isReview(f) && (
+          <>
+            <dt>확인 사유</dt>
+            <dd>{reasonText(f)}</dd>
+          </>
+        )}
+      </dl>
+      <VStack gap={2} className="act">
         {warn ? (
           <Banner
             status="warning"
@@ -180,6 +190,16 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
             <HStack gap={2}>
               <Button label="고친 값 저장" variant="primary" onClick={save} />
               <Button label="닫기" onClick={() => setEdit(null)} />
+            </HStack>
+          </VStack>
+        )}
+        {candidates.length > 0 && edit === null && !warn && (
+          <VStack gap={1}>
+            <Text type="supporting">다르게 읽은 값 — 문서와 같은 것을 누르면 그 값으로 확정돼요</Text>
+            <HStack gap={2} wrap="wrap">
+              {candidates.map((c) => (
+                <Button key={c} label={c} size="sm" isDisabled={busy} onClick={() => decide(c)} />
+              ))}
             </HStack>
           </VStack>
         )}
@@ -293,6 +313,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
   const need = reviewCount(doc);
   const canRegister = (d: Doc) => d.new_type && !reviewCount(d) && !registered.includes(d.json_path) && !store.rereading.includes(d.json_path);
   const rows = doc.fields.map((f, i) => [f, i] as const).filter(([f]) => show === "all" || isReview(f) === (show === "review"));
+  const now = rereading ? undefined : rows.find(([, i]) => i === selected)?.[0]; // 목록 위에 붙박아 보여 줄 칸
   const img = Array.isArray(images) ? images[page - 1] : undefined;
 
   return (
@@ -305,7 +326,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
                 <Heading level={2}>읽은 결과 확인</Heading>
                 <Text color="secondary">남은 확인 {left}칸</Text>
               </HStack>
-              <Button label="내보내기" variant="primary" onClick={() => go("export")} />
+              <Button label="내보내기" variant={left ? "secondary" : "primary"} onClick={() => go("export")} />
             </HStack>
             {!left && <Banner status="success" title="확인할 칸이 모두 끝났어요" description="내보내기를 눌러 엑셀로 저장하세요." />}
             {canRegister(doc) && (
@@ -385,37 +406,38 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
         <LayoutPanel className="tabular-nums" width={430} hasDivider padding={0} isScrollable={false} label="인식된 정보">
           <Layout
             header={
-              <LayoutHeader hasDivider padding={3}>
+              <LayoutHeader hasDivider padding={0}>
+                {now && (
+                  <div className="now">
+                    <FieldCard
+                      key={`${doc.json_path}|${now.key}`}
+                      f={now}
+                      img={Array.isArray(images) ? images[(now.page ?? 1) - 1] : undefined}
+                      tooSoon={tooSoon}
+                      onDecided={(next) => moveOn(store.setField(doc.json_path, next), selected)}
+                    />
+                  </div>
+                )}
+                <div className="filter">
                 <SegmentedControl label="칸 거르기" value={show} onChange={setShow} layout="fill">
                   <SegmentedControlItem value="all" label={`전체 ${doc.fields.length}`} />
                   <SegmentedControlItem value="review" label={`확인 필요 ${need}`} />
                   <SegmentedControlItem value="done" label={`확정 ${doc.fields.length - need}`} />
                 </SegmentedControl>
+                </div>
               </LayoutHeader>
             }
             content={
-              <LayoutContent padding={2}>
+              <LayoutContent padding={0}>
                 {rereading ? (
                   <Banner status="info" icon={<Spinner />} title="고른 양식으로 다시 읽는 중이에요" description={store.progress || "잠시만 기다려 주세요"} />
                 ) : (
                 <>
                 {leftover && need > 0 && <Banner status="warning" title={`직접 확인할 칸 ${need}개가 남았어요`} description="값이 비었거나, 형식이 맞지 않거나, 이름·주소를 다시 봐야 해서 한 번에 확정하지 않았어요." />}
-                <List density="compact">
-                  {rows.map(([f, i]) =>
-                    i === selected ? (
-                      <li key={f.key}>
-                        <FieldCard
-                          key={`${doc.json_path}|${f.key}`}
-                          f={f}
-                          img={Array.isArray(images) ? images[(f.page ?? 1) - 1] : undefined}
-                          tooSoon={tooSoon}
-                          onDecided={(next) => moveOn(store.setField(doc.json_path, next), i)}
-                        />
-                      </li>
-                    ) : (
-                      <ListItem key={f.key} onClick={() => select(doc, i)} label={f.label} description={f.value || "(빈 값)"} endContent={<Badges f={f} />} />
-                    ),
-                  )}
+                <List density="compact" hasDividers className="cells">
+                  {rows.map(([f, i]) => (
+                    <ListItem key={f.key} isSelected={i === selected} onClick={() => select(doc, i)} label={<span className="cell"><span>{f.label} </span><span>{f.value || "(빈 값)"}</span></span>} endContent={<FieldStatus f={f} />} />
+                  ))}
                 </List>
                 </>
                 )}

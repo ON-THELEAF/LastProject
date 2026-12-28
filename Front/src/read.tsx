@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -14,7 +13,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { report } from "./api";
 import type { ReaderStore } from "./store";
-import type { Go } from "./ui";
+import { Status, type Go } from "./ui";
 
 export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blocked: string }) {
   const todo = store.todo.length;
@@ -80,10 +79,10 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
                 description={w.reading && w.group !== w.path ? `${nameOf(w.group)} 문서와 한 문서로 읽어요` : undefined}
                 endContent={
                   w.reading ? (
-                    <Badge variant={order.indexOf(w.group) ? "neutral" : "info"} label={order.indexOf(w.group) ? `대기 ${order.indexOf(w.group)}번째` : "읽는 중"} />
+                    <Status variant={order.indexOf(w.group) ? "neutral" : "accent"} label={order.indexOf(w.group) ? `대기 ${order.indexOf(w.group)}번째` : "읽는 중"} />
                   ) : (
                     <HStack gap={2} vAlign="center">
-                      <Badge label="읽기 전" />
+                      <Status variant="neutral" label="읽기 전" />
                       <Button label="빼기" size="sm" variant="ghost" onClick={() => store.removeWaiting(w.path)} />
                     </HStack>
                   )
@@ -91,13 +90,13 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
               />
             ))}
             {toPick.map((d) => (
-              <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} endContent={<Badge variant="success" label="읽음" />} />
+              <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} endContent={<Status variant="success" label="읽음" />} />
             ))}
             {docs.map((d) => (
-              <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} onClick={() => go("verify")} endContent={store.rereading.includes(d.json_path) ? <Badge variant="info" label="다시 읽는 중" /> : <Badge variant="success" label="확인 화면에 있음" />} />
+              <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} onClick={() => go("verify")} endContent={store.rereading.includes(d.json_path) ? <Status variant="accent" label="다시 읽는 중" /> : <Status variant="success" label="확인 화면에 있음" />} />
             ))}
             {failed.map((f, i) => (
-              <ListItem key={`${f.name}-${i}`} label={f.name} description={<Text type="supporting">{f.reason}</Text>} endContent={<Badge variant="error" label="읽지 못함" />} />
+              <ListItem key={`${f.name}-${i}`} label={f.name} description={<Text type="supporting">{f.reason}</Text>} endContent={<Status variant="error" label="읽지 못함" />} />
             ))}
           </List>
           {!waiting.length && !toPick.length && !docs.length && !failed.length && <Text color="secondary">아직 넣은 파일이 없어요.</Text>}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { AppShell } from "@astryxdesign/core/AppShell";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -17,7 +16,7 @@ import { Pick } from "./pick";
 import { Reader } from "./read";
 import { Register } from "./register";
 import { useReaderStore } from "./store";
-import type { Screen } from "./ui";
+import { Status, type Screen } from "./ui";
 import { Verify } from "./verify";
 
 const READING: Screen[] = ["reader", "pick", "verify", "export"];
@@ -110,7 +109,9 @@ export default function App() {
               onClick={() => go(s === "reader" && !READING.includes(screen) ? step : s)}
             />
           ))}
-          endContent={<Badge variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />}
+          endContent={
+            <Status variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />
+          }
         />
       }
     >

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
@@ -11,6 +10,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call } from "./api";
+import { Status } from "./ui";
 
 type Form = { name: string; fields: number; boxed: number; trial_left: number };
 
@@ -43,7 +43,7 @@ export function FormList({ onRegister }: { onRegister: () => void }) {
           </HStack>
           {error && <Banner status="error" title={error} />}
           {forms && !forms.length && <EmptyState title="등록한 양식이 없어요" description="빈 서식 파일을 넣어 첫 양식을 등록하세요." />}
-          <List>
+          <List hasDividers>
             {forms?.map((f) => (
               <ListItem
                 key={f.name}
@@ -51,7 +51,7 @@ export function FormList({ onRegister }: { onRegister: () => void }) {
                 description={`상자 있는 칸 ${f.boxed}개 / 전체 ${f.fields}개`}
                 endContent={
                   <HStack gap={2} vAlign="center">
-                    {f.trial_left > 0 && <Badge variant="warning" label={`시험 기간 ${f.trial_left}건 남음`} />}
+                    {f.trial_left > 0 && <Status variant="warning" label={`시험 기간 ${f.trial_left}건 남음`} />}
                     <Button
                       label={`${f.name} 삭제`}
                       size="sm"

@@ -1,9 +1,8 @@
-@layer reset, theme, base, legacy, astryx-base, astryx-theme, components, utilities;
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
 
 @import "tailwindcss";
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
-@import "./legacy.css" layer(legacy);
 
 /* 글꼴 이름을 쓰는 곳은 astryx-themes.ts 하나다(결정 87) */
 @font-face {
@@ -15,32 +14,57 @@
 }
 
 /* 쪽을 내려도 양식 이름과 쪽 넘기기는 보이게 */
-.docbar { position: sticky; top: 0; z-index: 1; padding: 4px 0; background: var(--color-background-surface, #fff); }
+/* 스크롤 칸의 안쪽 여백(12px)까지 덮는다: 그 틈으로 지나가는 문서 글자가 비치지 않게 */
+.docbar { position: sticky; top: calc(-1 * var(--spacing-3)); z-index: 2; margin: calc(-1 * var(--spacing-3)) calc(-1 * var(--spacing-3)) 0; padding: var(--spacing-2) var(--spacing-3); background: var(--color-background-surface); border-bottom: 1px solid var(--color-border); }
 /* 쪽 이미지 위 값 상자와 값 자리 확대(Astryx에 없는 부분만). 확인 필요 = 빨강, 확정 = 노랑(SPEC-001) */
 .shot { position: relative; line-height: 0; }
 .shot img { width: 100%; display: block; }
-.shot button { position: absolute; padding: 0; border: 2px solid; border-radius: 3px; cursor: pointer; }
-.shot .review { border-color: #d92d20; background: rgb(217 45 32 / 8%); }
-.shot .ok { border-color: #d9a400; background: rgb(250 204 21 / 14%); }
-.shot .on { box-shadow: 0 0 0 4px rgb(37 99 235 / 45%); }
+.shot button { position: absolute; padding: 0; border: 2px solid; border-radius: var(--radius-inner); cursor: pointer; }
+.shot .review { border-color: var(--box-review); background: color-mix(in srgb, var(--box-review) 8%, transparent); }
+.shot .ok { border-color: var(--box-ok); background: color-mix(in srgb, var(--box-ok) 14%, transparent); }
+.shot .on { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 45%, transparent); }
 /* 테두리는 outline: border는 % 위치 계산에 섞여 상자가 어긋난다 */
-.crop { position: relative; overflow: hidden; width: 100%; outline: 1px solid var(--color-border); border-radius: 8px; background: #fff; }
+.crop { position: relative; overflow: hidden; width: 100%; outline: 1px solid var(--color-border); border-radius: var(--radius-inner); background: var(--color-background-surface); }
 .crop img { position: absolute; max-width: none; }
-.crop i { position: absolute; border: 2px solid #d92d20; border-radius: 4px; }
-.crop i.ok { border-color: #d9a400; }
+.crop i { position: absolute; border: 2px solid var(--box-review); border-radius: var(--radius-inner); }
+.crop i.ok { border-color: var(--box-ok); }
+/* 상태 글자: 점과 같이 보인다 */
+.status { min-width: 68px; font-size: var(--text-supporting-size); white-space: nowrap; }
+.sheet .status { font-weight: 600; }
+/* 서식 모양: 칸 이름은 옅은 바탕, 값은 흰 바탕 */
+.sheet { display: grid; grid-template-columns: 92px minmax(0, 1fr); margin: 0; }
+.sheet dt, .sheet dd { word-break: keep-all; overflow-wrap: anywhere; margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--color-border); font-size: var(--text-body-size); }
+.sheet dt { background: var(--color-background-muted); color: var(--color-text-secondary); font-size: var(--text-supporting-size); line-height: 20px; }
+/* 조각과 읽은 값(두 줄)의 자리는 늘 같은 높이: 칸이 바뀌어도 [승인]이 움직이지 않게 */
+.sheet .doc { height: 69px; }
+.sheet .value { min-height: 63px; }
+.act { padding: 10px 12px; }
+.cell { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 12px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+.cell > :first-child { color: var(--color-text-secondary); }
+/* 지금 확인할 칸은 목록 위에 붙박이: 목록이 늘 조금은 보이게 */
+.now { max-height: 62vh; overflow-y: auto; border-bottom: 1px solid var(--color-border-emphasized); }
+.filter { padding: 8px 12px; }
 /* 가린 사본 미리 보기 */
 .copy-page { width: 100%; max-width: 1000px; margin: 0 auto; border: 1px solid var(--color-border); }
-/* 양식 등록: 쪽 이미지 위에 칸 상자 그리기(Astryx에 없는 부분만). 색은 위치 출처 "상자" 배지와 같은 파랑 */
+/* 양식 등록: 쪽 이미지 위에 칸 상자 그리기(Astryx에 없는 부분만). 색은 화면의 강조색 */
 .draw { cursor: crosshair; user-select: none; }
-.draw button { border-color: #2563eb; background: rgb(37 99 235 / 10%); pointer-events: none; }
-.draw button span { position: absolute; left: -2px; bottom: 100%; padding: 1px 4px; border-radius: 3px 3px 0 0; background: #2563eb; color: #fff; font-size: 11px; line-height: 14px; white-space: nowrap; opacity: 0; }
+.draw button { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 10%, transparent); pointer-events: none; }
+.draw button span { position: absolute; left: -2px; bottom: 100%; padding: 1px 4px; border-radius: var(--radius-inner) var(--radius-inner) 0 0; background: var(--color-accent); color: var(--color-on-accent); font-size: 11px; line-height: 14px; white-space: nowrap; opacity: 0; }
 .draw button:hover span, .draw button.on span { opacity: 1; }
 .draw button.on { z-index: 1; }
 /* 잡는 자리는 테두리보다 안쪽: 붙어 있는 옆 칸을 이어 그릴 때 이 상자가 잡히지 않게 */
 .draw b { position: absolute; inset: min(4px, 20%); pointer-events: auto; cursor: move; touch-action: none; }
-.draw i { position: absolute; width: 9px; height: 9px; max-height: 45%; border: 2px solid #2563eb; background: #fff; }
+.draw i { position: absolute; width: 9px; height: 9px; max-height: 45%; border: 2px solid var(--color-accent); background: var(--color-background-surface); }
 .draw .nw { left: 0; top: 0; cursor: nwse-resize; }
 .draw .se { right: 0; bottom: 0; cursor: nwse-resize; }
 .draw .ne { right: 0; top: 0; cursor: nesw-resize; }
 .draw .sw { left: 0; bottom: 0; cursor: nesw-resize; }
-.ghost { position: absolute; border: 2px dashed #2563eb; background: rgb(37 99 235 / 10%); pointer-events: none; }
+.ghost { position: absolute; border: 2px dashed var(--color-accent); background: color-mix(in srgb, var(--color-accent) 10%, transparent); pointer-events: none; }
+/* 내보내기 표의 확인 필요 칸 */
+td.open { background: color-mix(in srgb, var(--box-review) 12%, var(--color-background-surface)); }
+/* 워드 양식 미리 보기 종이. 폭 520px는 zoom.ts의 PAPER와 같다 */
+.paper-view { height: 100%; overflow: auto; scrollbar-gutter: stable; padding: 24px; background: var(--color-background-body); }
+.paper { width: 520px; min-height: 650px; margin: 0 auto; padding: 48px 52px; border: 1px solid var(--color-border-emphasized); background: var(--color-background-surface); }
+.paper p { margin: 0 0 22px; font-size: 8px; line-height: 1.8; }
+.paper b { color: var(--color-accent); background: var(--color-accent-muted); }
+.zoom { width: 44px; text-align: center; }
