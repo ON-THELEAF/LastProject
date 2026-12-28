@@ -108,7 +108,7 @@ def test_copy_of_several_files_keeps_order(site, doc, tmp_path):
 
 def test_copy_only_opens_uploads_of_this_result_folder(site, doc, tmp_path):
     outside = _src(tmp_path)
-    for f in (outside, site.api.save_upload("b", "x", b"")[:-1] + "../../src.pdf"):
+    for f in (outside, site.api.save_upload("b", "x", b"")[:-1] + "../../../src.pdf"):
         assert "올린 파일" in ask(site, "masked_copy", doc={**doc, "files": [str(f)]}, mask=SAFE)["error"]
     assert "올린 파일" in ask(site, "masked_copy", doc={**doc, "files": []}, mask=SAFE)["error"]
     assert "결과 폴더" in ask(site, "masked_copy", doc={**doc, "json_path": str(tmp_path / "x.json")}, mask=SAFE)["error"]

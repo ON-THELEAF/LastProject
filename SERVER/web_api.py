@@ -84,8 +84,9 @@ class Api:
         self.queue: list = []                 # 끝나지 않은 읽기 작업(ReadJob). 맨 앞만 읽고 뒤는 기다린다
         # shortcut: 끄면 사라진다(지금은 다시 열 수 없다), 다시 열기(FEAT-027)를 만들 때 DB로 옮긴다
         self.results: dict[str, Result] = {}      # 읽기가 끝난 결과의 json_path마다
-        self._turn = threading.Condition()    # inbox·queue·results·_ocr_busy는 이것을 잡고 바꾼다
+        self._turn = threading.Condition()    # inbox·queue·results·shelf·_ocr_busy는 이것을 잡고 바꾼다
         self._ocr_busy = False                # 읽기가 아닌 일(가린 사본·빈 서식)이 OCR을 쓰는 중
+        self.shelf: dict[int, int] = {}       # 계정마다 지금 올린 파일을 두는 자리의 번호. 지울 때 올려, 다시 로그인해 올린 것과 섞이지 않게 한다
         self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
         # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
         shutil.rmtree(UPLOADS, ignore_errors=True)
@@ -94,7 +95,8 @@ class Api:
     def save_upload(self, batch: str, name: str, data: bytes) -> str:
         batch = "".join(c for c in batch if c.isalnum())[:40] or uuid.uuid4().hex
         name = Path(name).name.strip() or "file"         # 경로 글자를 빼서 작업 폴더 밖에 못 쓰게
-        folder = UPLOADS / str(_me()[0]) / batch
+        with self._turn:
+            folder = self._shelf(_me()[0]) / batch
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / name
         try:
@@ -104,17 +106,22 @@ class Api:
             return self.save_upload(uuid.uuid4().hex, name, data)
         return str(target)
 
+    def _shelf(self, account_id: int) -> Path:
+        return UPLOADS / str(account_id) / str(self.shelf.get(account_id, 0))
+
     def forget_uploads(self, account_id: int, deleted: bool = False) -> None:
         """이 계정으로 로그인한 창이 하나도 없으면 읽기를 모두 취소하고 올린 원본과 소식을 지운다. 서버만 부른다(화면이 부르는 표에 없음).
         deleted: 계정을 지웠다. 다시 로그인할 수 없으므로 결과의 주인 기록도 지운다.
         읽기가 멈춘 뒤에 지우며 기다리지 않고 돌아온다."""
-        # 지울 것을 먼저 적고 세션을 본다: 그사이나 그 뒤에 다시 로그인해 올린 파일과 맡긴 읽기는 건드리지 않는다
-        folders = list((UPLOADS / str(account_id)).glob("*"))
+        # 한 번에: 세션이 없는 것을 본 뒤 다시 로그인해 올린 파일과 맡긴 읽기는 건드리지 않는다
         with self._turn:
+            if not deleted and accounts.has_session(account_id):
+                return
             jobs = [j for j in self.queue if j.owner[0] == account_id]
             boxes = [b for k, b in self.inbox.items() if k[0] == account_id]
-        if not deleted and accounts.has_session(account_id):
-            return
+            folder = self._shelf(account_id)
+            # 화면은 401을 받은 업로드를 다시 로그인한 뒤 같은 묶음과 이름으로 다시 보낸다: 지울 자리에 새것이 들어오지 않게
+            self.shelf[account_id] = self.shelf.get(account_id, 0) + 1
 
         def run() -> None:
             with self._turn:
@@ -126,12 +133,10 @@ class Api:
                     self.results = {p: r for p, r in self.results.items() if r.owner != account_id}
             for wait in (0, *RETRY_SECONDS):      # 막 시작했다가 되돌린 읽기가 원본을 열고 있으면 Windows는 지우지 못한다
                 time.sleep(wait)
-                for f in folders:
-                    shutil.rmtree(f, ignore_errors=True)
-                if not any(f.exists() for f in folders):
-                    break
-            if left := sum(f.exists() for f in folders):      # 이름에 사람 이름이 있을 수 있어 수만 적는다
-                log.warning("계정 %s이 올린 파일 폴더 %d개를 지우지 못했어요. 프로그램을 끝낼 때 다시 지워요", account_id, left)
+                shutil.rmtree(folder, ignore_errors=True)
+                if not folder.exists():
+                    return
+            log.warning("계정 %s이 올린 파일을 모두 지우지 못했어요. 프로그램을 끝낼 때 다시 지워요", account_id)      # 이름에 사람 이름이 있을 수 있어 적지 않는다
         threading.Thread(target=run, daemon=True).start()
 
     # ── 상태 ──
@@ -403,7 +408,10 @@ class Api:
 
     def delete_account(self, id: int) -> None:
         accounts.delete_account(id, by=_me()[0])
-        self.forget_uploads(id, deleted=True)
+        try:
+            self.forget_uploads(id, deleted=True)
+        except Exception as err:      # 계정은 이미 지워졌다. 오류 문구에는 파일 이름이 있을 수 있어 종류만 적는다
+            log.error("지운 계정 %s의 읽기와 파일을 정리하지 못했어요(%s). 파일은 프로그램을 끝낼 때 다시 지워요", id, type(err).__name__)
 
     # ── 내보내기 ──
     def export_sheets(self, docs: list[dict], shape: str, mask: dict | None = None) -> list[dict]:

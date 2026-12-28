@@ -148,6 +148,24 @@ assert.deepEqual([asked, sent[0].name, sent[0].body], [1, "delete_account", '{"i
 renewWindow();
 asked = 0;
 
+// 세션이 끝난 채로 지우면 로그인한 뒤 다시 보낸다. 그 답도 그사이의 401을 기다리지 않는다
+start("박직원", "");
+const later = deleteOwnAccount(1);
+await settle();
+cookie = "박직원";
+hold = new Promise((r) => (free = r));
+login();
+await settle();
+hold = null;
+cookie = "";
+void pollStatus();
+await settle();
+free();
+assert.equal(await Promise.race([later.then(() => "끝"), settle().then(settle).then(() => "멈춤")]), "끝");
+assert.deepEqual([asked, sent.filter((s) => s.name === "delete_account").length], [2, 2]);
+renewWindow();
+asked = 0;
+
 // 새로 로그인한 사람의 세션이 끝나면 다시 묻는다
 cookie = "";
 const next = call("form_names");

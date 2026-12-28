@@ -121,6 +121,14 @@ def test_passwords_are_not_logged_or_answered(site, staff, capsys, caplog, monke
     assert not [p for p in site.root.rglob("*") if p.is_file() and secret.encode() in p.read_bytes()]
 
 
+def test_deleting_succeeds_even_if_cleaning_fails(site, staff, monkeypatch, caplog):  # noqa: F811
+    def broken(*a, **k):
+        raise OSError("김하늘 등본.png")
+    monkeypatch.setattr(site.api, "forget_uploads", broken)
+    assert ask(site, "delete_account", id=2)[1] == {"ok": None} and len(accounts.list_accounts()) == 1
+    assert "OSError" in caplog.text and "김하늘" not in caplog.text
+
+
 # ── 재설정 명령 ──
 def run(monkeypatch, *argv, typed=()):
     """명령을 부르고 (끝난 이유, 비밀번호를 물은 횟수)를 돌려준다."""
@@ -156,6 +164,15 @@ def test_reset_command_changes_only_admins(tmp_path, monkeypatch, capsys):
     assert accounts.session(token) is None and accounts.login("admin", NEW)       # 세션을 끊고 잠금도 푼다
     said = "".join(capsys.readouterr())
     assert "바꿨어요" in said and NEW not in said
+
+
+def test_reset_command_checks_the_role_again_when_saving(site, staff, monkeypatch):  # noqa: F811
+    accounts.set_role(2, "admin")
+    monkeypatch.setattr(sys, "argv", ["reset_admin.py", "staff"])
+    monkeypatch.setattr(reset_admin.getpass, "getpass", lambda text: (accounts.set_role(2, "staff"), NEW)[1])
+    with pytest.raises(SystemExit, match="관리자만"):
+        reset_admin.main()
+    assert "ok" in login(site, "staff", STAFF_PASSWORD)[1]
 
 
 def test_reset_command_works_while_the_program_is_on(site, monkeypatch):  # noqa: F811

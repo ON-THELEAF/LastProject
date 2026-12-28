@@ -368,6 +368,33 @@ def test_original_held_open_during_logout_is_removed_later(site, staff):  # noqa
     assert uploaded() == [new]
 
 
+@pytest.mark.parametrize("busy", ["원본이 열려 있음", "읽기가 아직 멈추지 않음"])
+def test_same_batch_sent_again_after_login_is_kept(reader, monkeypatch, busy):
+    """화면은 401을 받은 업로드를 다시 로그인한 뒤 같은 묶음과 이름으로 다시 보낸다. 앞의 것을 지우는 중이어도 새것은 남고 한 묶음이다."""
+    site, api = reader.site, reader.api
+
+    def send(cookie):
+        return [Path(json.loads(site("upload", Cookie=cookie, **{"X-Batch": "b", "X-Name": n})[1])["ok"]) for n in ("a_p1.png", "a_p2.png")]
+    old, held = send(site.cookie), None
+    if busy.startswith("원본"):
+        held = open(old[0], "rb")
+    else:
+        api.read_start([str(p) for p in old])
+        until(lambda: api.seen)
+        monkeypatch.setattr(api.queue[0], "cancel", lambda: None)
+    try:
+        ask(site, "logout")
+        if held:
+            until(lambda: not old[1].exists())
+        new = send(token_of(ask(site, "login", "", login_id="admin", password=PASSWORD)[0]))
+    finally:
+        held.close() if held else api.step.release()
+    until(lambda: not old[0].exists() or old[0] in new)
+    time.sleep(1.5)
+    assert sorted(uploaded()) == new and not set(new) & set(old)
+    assert api.preview_groups([str(p) for p in new]) == [[str(p) for p in new]]
+
+
 def test_session_that_runs_out_during_a_request_is_not_a_logout(site):  # noqa: F811
     """8시간이 지난 것은 다시 로그인해 이어서 한다. 올린 파일을 지우면 안 된다."""
     with half_sent(site, "upload", b"x" * 1000, **{"X-Batch": "late", "X-Name": "a.png"}) as finish:

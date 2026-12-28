@@ -149,8 +149,7 @@ export async function endSession(): Promise<void> {
 
 // 내 계정 지우기. 지운 순간부터 다른 요청이 401을 받으므로, call처럼 다시 로그인하기를 기다리면 끝나지 않는다
 export async function deleteOwnAccount(id: number): Promise<void> {
-  const res = await post("delete_account", JSON_TYPE, JSON.stringify({ id }));
-  await (res.status === 401 ? call("delete_account", { id }) : answer(res)); // 401: 지우기 전에 세션이 끝나 있었다
+  await answer(await retryAfterLogin(() => post("delete_account", JSON_TYPE, JSON.stringify({ id })), askLogin));
 }
 
 // 파일 내용을 돌려주는 기능. 오류는 JSON으로 온다
