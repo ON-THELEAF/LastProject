@@ -81,7 +81,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
             <VStack gap={1}>
               <Heading level={2}>내보내기</Heading>
               <Text color="secondary">
-                문서 {docs.length}건 · {docs.reduce((n, d) => n + d.fields.length, 0)}칸 · 확인 필요 {left}칸
+                문서 {docs.length}건, {docs.reduce((n, d) => n + d.fields.length, 0)}칸, 확인 필요 {left}칸
               </Text>
             </VStack>
             <HStack gap={2}>
@@ -93,7 +93,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
         </LayoutHeader>
       }
       start={
-        <LayoutPanel width={280} hasDivider padding={4} label="저장 설정">
+        <LayoutPanel width={240} hasDivider padding={4} label="저장 설정">
           <VStack gap={5}>
           <HStack>
             <SegmentedControl

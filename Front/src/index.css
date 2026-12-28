@@ -29,7 +29,17 @@
 .crop i { position: absolute; border: 2px solid #d92d20; border-radius: 4px; }
 .crop i.ok { border-color: #d9a400; }
 /* 상태 글자: 점과 같이 보인다 */
-.status { min-width: 68px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.status { min-width: 68px; font-size: 13px; white-space: nowrap; }
+.sheet .status { font-weight: 600; }
+/* 서식 모양: 칸 이름은 옅은 바탕, 값은 흰 바탕 */
+.sheet { display: grid; grid-template-columns: 92px minmax(0, 1fr); margin: 0; }
+.sheet dt, .sheet dd { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--color-border); font-size: 14px; }
+.sheet dt { background: var(--color-background-muted); color: var(--color-text-secondary); font-size: 13px; line-height: 20px; }
+.act { padding: 10px 12px; }
+.cell { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 12px; white-space: normal; overflow-wrap: anywhere; }
+.cell > :first-child { color: var(--color-text-secondary); }
+/* 옛 화면의 입력칸 모양이 Astryx 입력칸 안쪽에 겹쳐 테두리가 두 겹이 된다 */
+[class*="astryx-"] input:focus { box-shadow: none; }
 /* 지금 확인할 칸은 목록 위에 붙박이: 목록이 늘 조금은 보이게 */
 .now { max-height: 62vh; overflow-y: auto; border-bottom: 1px solid var(--color-border-emphasized); }
 .filter { padding: 8px 12px; }

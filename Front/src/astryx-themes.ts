@@ -23,6 +23,8 @@ export const theme = defineTheme({
     "--color-background-muted": "#f0f2f4",
     "--color-border": "#d5dade",
     "--color-border-emphasized": "#a5afb8",
+    // 읽은 값은 문서 조각과 글자끼리 견주게 크게
+    "--text-large-size": "22px",
     "--radius-inner": "2px",
     "--radius-element": "2px",
     "--radius-container": "2px",
@@ -30,18 +32,6 @@ export const theme = defineTheme({
     "--shadow-low": "none",
   },
   components: {
-    "top-nav": {
-      base: {
-        backgroundColor: "var(--color-accent)",
-        color: "var(--color-on-dark)",
-        "--color-text-primary": "var(--color-on-dark)",
-        "--color-text-secondary": "#d3dde6",
-        "--color-neutral": "#ffffff26",
-        "--color-overlay-hover": "#ffffff1a",
-        "--color-icon-success": "#7fd08a",
-        "--color-icon-error": "#ff9c8f",
-      },
-    },
     button: {
       "variant:secondary": { backgroundColor: "var(--color-background-surface)", border: "1px solid var(--color-border-emphasized)" },
     },

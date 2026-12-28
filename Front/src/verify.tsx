@@ -118,18 +118,44 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
     await decide(r.value);
   };
   return (
-    <Card ref={card} tabIndex={-1} padding={3} variant={isReview(f) ? "red" : "yellow"}>
-      <VStack gap={2}>
-        <HStack hAlign="between" vAlign="center">
-          <Text type="label">{f.label}</Text>
-          <Status f={f} />
-        </HStack>
-        <Crop f={f} img={img} />
-        <Text type="large" weight="semibold">
-          {f.value || "(빈 값)"}
-        </Text>
-        {isReview(f) && <Text>확인 사유: {reasonText(f)}</Text>}
-        {f.read_value !== undefined && f.read_value !== f.value && <Text>처음 읽은 값: {f.read_value || "(빈 값)"}</Text>}
+    <Card ref={card} tabIndex={-1} padding={0} variant={isReview(f) ? "red" : "yellow"}>
+      {/* 관공서 서식처럼: 왼쪽은 칸 이름, 오른쪽은 값 */}
+      <dl className="sheet">
+        <dt>칸</dt>
+        <dd>
+          <HStack hAlign="between" vAlign="center">
+            <Text type="label">{f.label}</Text>
+            <Status f={f} />
+          </HStack>
+        </dd>
+        {f.line_box && img && (
+          <>
+            <dt>문서</dt>
+            <dd>
+              <Crop f={f} img={img} />
+            </dd>
+          </>
+        )}
+        <dt>읽은 값</dt>
+        <dd>
+          <Text type="large" weight="semibold">
+            {f.value || "(빈 값)"}
+          </Text>
+        </dd>
+        {f.read_value !== undefined && f.read_value !== f.value && (
+          <>
+            <dt>처음 읽은 값</dt>
+            <dd>{f.read_value || "(빈 값)"}</dd>
+          </>
+        )}
+        {isReview(f) && (
+          <>
+            <dt>확인 사유</dt>
+            <dd>{reasonText(f)}</dd>
+          </>
+        )}
+      </dl>
+      <VStack gap={2} className="act">
         {candidates.length > 0 && edit === null && !warn && (
           <VStack gap={1}>
             <Text type="supporting">다르게 읽은 값 — 문서와 같은 것을 누르면 그 값으로 확정돼요</Text>
@@ -412,15 +438,15 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
               </LayoutHeader>
             }
             content={
-              <LayoutContent padding={2}>
+              <LayoutContent padding={0}>
                 {rereading ? (
                   <Banner status="info" icon={<Spinner />} title="고른 양식으로 다시 읽는 중이에요" description={store.progress || "잠시만 기다려 주세요"} />
                 ) : (
                 <>
                 {leftover && need > 0 && <Banner status="warning" title={`직접 확인할 칸 ${need}개가 남았어요`} description="값이 비었거나, 형식이 맞지 않거나, 이름·주소를 다시 봐야 해서 한 번에 확정하지 않았어요." />}
-                <List density="compact" hasDividers>
+                <List density="compact" hasDividers className="cells">
                   {rows.map(([f, i]) => (
-                    <ListItem key={f.key} isSelected={i === selected} onClick={() => select(doc, i)} label={f.label} description={f.value || "(빈 값)"} endContent={<Status f={f} />} />
+                    <ListItem key={f.key} isSelected={i === selected} onClick={() => select(doc, i)} label={<span className="cell"><span>{f.label} </span><span>{f.value || "(빈 값)"}</span></span>} endContent={<Status f={f} />} />
                   ))}
                 </List>
                 </>
