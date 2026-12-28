@@ -36,9 +36,12 @@ export function useReaderStore() {
     unsaved.current.delete(doc.json_path);
   };
   // 맡긴 저장이 모두 끝나면. 실패한 문서는 지금 값으로 한 번 더 저장해 보고, 그래도 안 되면 그 이유로 실패한다
-  const saved = async () => {
-    await saving.current;
-    for (const doc of latest.current.filter((d) => unsaved.current.has(d.json_path))) await save(doc);
+  const saved = () => {
+    const retry = saving.current.then(async () => {
+      for (const doc of latest.current.filter((d) => unsaved.current.has(d.json_path))) await save(doc);
+    });
+    saving.current = retry.catch(() => {}); // 그사이 고친 값의 저장은 이 뒤에 간다: 옛 값이 덮어쓰지 않게
+    return retry;
   };
 
   const update = (next: Doc[]) => {
@@ -188,7 +191,7 @@ export function useReaderStore() {
     setRereading((r) => [...r, doc.json_path]);
     try {
       await syncSince();
-      await saving.current; // 앞의 저장이 다시 읽은 결과를 덮어쓰지 않게
+      await saved(); // 앞의 저장이 다시 읽은 결과를 덮어쓰지 않고, 확정한 값이 변경 기록에서 빠지지 않게
       await call("reread", { doc, form });
       setQueue((q) => [...q.filter((p) => p !== doc.files[0]), doc.files[0]]);
       setJobs((n) => n + 1);

@@ -76,6 +76,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     setBusy(true);
     setResult(null);
     try {
+      await store.saved(); // 결과와 변경 기록에 없는 값이 엑셀로 나가지 않게
       const file = await callFile("export_file", { docs: withoutAnchors(docs), shape, mask, force: left > 0, seen: sheets });
       const saved = await saveFile(file, "추출 결과.xlsx", () => {
         const now = store.current.current;

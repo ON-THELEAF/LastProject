@@ -269,6 +269,17 @@ def test_reread_that_cannot_be_recorded_keeps_the_old_result(api, one, commit_fa
     assert Path(one["json_path"]).read_bytes() == before
 
 
+def test_reread_of_an_unknown_form_hides_the_name_the_ai_gave(api, one):  # noqa: F811
+    """AI가 붙인 문서 이름에는 사람 이름이 섞일 수 있다. 결과 JSON에만 남는다."""
+    doc = {**one, "doc_name": "홍가짜 위임장", "new_type": True}
+    Path(doc["json_path"]).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    assert reread(api, doc)["type"] == "done"
+    row = value_rows()[0]
+    assert (row["action"], row["target"], row["before"], row["after"]) == ("양식 바꿔 다시 읽기", "양식 모름", "양식 모름", "갑")
+    assert "홍가짜".encode() not in b"".join(p.read_bytes() for p in accounts.db_path().parent.glob("사무소.db*"))
+    assert saved(doc)["history"][-1]["before"] == "홍가짜 위임장"
+
+
 def test_cancelled_reread_leaves_no_row(api, one):  # noqa: F811
     before = value_rows()
     with as_(GAP):

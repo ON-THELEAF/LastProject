@@ -1,4 +1,5 @@
-"""화면의 칸 상자 좌표(Front/src/box.ts)·종이 크기(zoom.ts) 계산과 보내기 전 크기 확인·다시 로그인한 뒤 보내기(api.ts)를 node로 확인한다."""
+"""화면의 칸 상자 좌표(Front/src/box.ts)·종이 크기(zoom.ts) 계산과 보내기 전 크기 확인·다시 로그인한 뒤 보내기(api.ts),
+저장하지 못한 값을 다시 저장한 뒤 다시 읽기·내보내기(store.ts·export.tsx)를 node로 확인한다."""
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,7 +10,7 @@ FRONT = Path(__file__).resolve().parents[1] / "Front"
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node가 없음")
-@pytest.mark.parametrize("check", ["box", "zoom", "api", "candidates", "relogin"])
+@pytest.mark.parametrize("check", ["box", "zoom", "api", "candidates", "relogin", "store", "export"])
 def test_front_math(check):
     r = subprocess.run(["node", f"tests/{check}.check.ts"], cwd=FRONT, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
