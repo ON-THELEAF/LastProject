@@ -10,7 +10,7 @@
 
 **Tech Stack:** Python 3.11 표준 라이브러리(sqlite3, hashlib.scrypt, secrets, contextvars), React 19, Astryx 0.7.17. 새 패키지 없음.
 
-**Spec:** `졸작 구조도_기능명세서.md`의 FEAT-001·021·035·037·038, SPEC-020, REQ-009(git 밖, 메인 폴더). 결정 12, 28, 30, 31, 35, 92, 96. `docs/작업 일지.md`의 "총괄 확인 필요" 3번.
+**Spec:** `문서\졸작 구조도_기능명세서.md`의 FEAT-001·021·035·037·038, SPEC-020, REQ-009(git 밖). 결정 12, 28, 30, 31, 35, 92, 96. `docs/작업 일지.md`의 "총괄 확인 필요" 3번.
 
 ## Global Constraints
 
