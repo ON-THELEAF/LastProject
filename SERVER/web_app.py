@@ -173,7 +173,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._reply({"error": str(err)})
         except sqlite3.Error:      # 다른 연결이 오래 쓰고 있거나 디스크가 가득 참. SQLite의 문구는 영어다
             traceback.print_exc()
-            return self._reply({"error": f"{accounts.db_path().name} 파일을 쓰지 못했어요 — 잠시 뒤 다시 해 보세요"})
+            return self._reply({"error": f"{accounts.db_path().name} 파일을 읽거나 쓰지 못했어요 — 잠시 뒤 다시 해 보세요"})
         except Exception as err:
             traceback.print_exc()
             return self._reply({"error": f"처리 중 오류: {err}"})

@@ -392,28 +392,32 @@ class Api:
         return self.svc.form_list()
 
     @contextmanager
-    def _form_change(self, path: Path, action: str, target: str, before: str = "", after: str = ""):
-        """기록을 넣고 양식 파일(path)을 바꾼 뒤 기록을 저장한다. 기록을 저장하지 못하면 파일을 되돌린다. _forms를 잡고 부른다.
+    def _form_change(self, action: str, target: str, before: str = "", after: str = ""):
+        """기록을 넣고 양식을 바꾼 뒤 기록을 저장한다. 안에서는 바꾼 뒤 되돌리는 함수를 받은 목록에 넣는다: 기록을 저장하지 못하면 부른다.
+        _forms를 잡고 부른다.
         shortcut: 바꾼 뒤 저장하기 전에 PC가 꺼지면 기록 없이 양식만 바뀐다, 막으려면 양식도 DB에 둔다."""
-        old, changed = path.read_bytes() if path.exists() else None, False
+        undo = []
         try:
-            with audit.logged(caller.get().account, "양식", action, target, before, after):
-                yield
-                changed = True
+            with audit.logged(caller.get().account, "양식", action, target, before, after, admin=True):
+                yield undo
         except BaseException:
-            if changed:
-                storage.put_back(path, old)
+            for put_back in undo:
+                put_back()
             raise
 
     def delete_form(self, name: str) -> None:
         with self._forms:
             form = storage.custom_forms().get(name)      # 없으면 아래에서 거절한다
-            with self._form_change(storage.custom_path(), "읽기 양식 삭제", name, before=_form_text(list(form["fields"].values())) if form else ""):
-                self.svc.delete_custom_type(name)
+            with self._form_change("읽기 양식 삭제", name, before=_form_text(list(form["fields"].values())) if form else "") as undo:
+                entry = self.svc.delete_custom_type(name)
+                undo.append(lambda: storage.restore_custom_type(name, entry))
 
     def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
-        with self._forms, self._form_change(storage.custom_path(), "읽기 양식 등록", (name or "").strip(), after=_form_text(fields)):
-            return self.svc.register_form(name, fields, anchors, remove)
+        name = (name or "").strip()
+        with self._forms, self._form_change("읽기 양식 등록", name, after=_form_text(fields)) as undo:
+            types = self.svc.register_form(name, fields, anchors, remove)
+            undo.append(lambda: storage.delete_custom_type(name))
+            return types
 
     # ── 계정 관리(FEAT-035). 관리자만(access.ACCESS) ──
     def accounts(self) -> list[dict]:
@@ -498,13 +502,17 @@ class Api:
         up = self._uploaded([path])[0]
         with self._forms:
             target = self.svc.new_template_path(up)
-            with self._form_change(target, "워드 양식 추가", target.name):
-                return self.svc.add_template(up)
+            with self._form_change("워드 양식 추가", target.name) as undo:
+                added = self.svc.add_template(up)
+                undo.append(lambda: storage.put_back(target, None))
+                return added
 
     def remove_template(self, id: str) -> None:
         with self._forms:
             path = self.svc.template_path(id)
             if path.exists():      # 이미 없으면 바뀐 것이 없어 기록하지 않는다
-                with self._form_change(path, "워드 양식 삭제", path.name):
+                old = path.read_bytes()
+                with self._form_change("워드 양식 삭제", path.name) as undo:
                     self.svc.remove_template(id)
+                    undo.append(lambda: storage.put_back(path, old))
 

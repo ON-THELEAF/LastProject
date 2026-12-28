@@ -170,8 +170,8 @@ class DesktopService:
             raise ValueError(f"{Path(bad[0][0]).name}: {bad[0][1]}")
         return read_blank(ok, self.engine.get()[2])
 
-    def delete_custom_type(self, name: str) -> dict:
-        """확정해 둔 새 문서 종류를 지운다. 고치려면 지우고 다시 등록한다."""
+    def delete_custom_type(self, name: str) -> dict | list:
+        """확정해 둔 새 문서 종류를 지우고, 지운 항목을 돌려준다. 고치려면 지우고 다시 등록한다."""
         try:
             return bd.delete_custom_type(name)
         except OSError as err:
@@ -263,6 +263,8 @@ class DesktopService:
         path = Path(path)
         if path.suffix.lower() != ".docx" or not path.is_file():
             raise ValueError(f"워드 양식(.docx) 파일을 고르세요 — {path.name}")
+        if path.name.startswith("~$"):      # 목록에 보이지 않아 지울 수도 없게 된다
+            raise ValueError(f"Word가 만든 임시 파일이에요 — 이름이 ~$로 시작하지 않는 원래 파일을 고르세요: {path.name}")
         folder = bd.forms_dir()
         target, n = folder / path.name, 1
         while target.exists():

@@ -92,14 +92,13 @@ def _write(data, p=None):
 
 
 def put_back(path, data):
-    """양식 파일을 바꾸기 전 내용으로 되돌린다. data가 None이면 없던 파일이라 지운다."""
-    with _lock:
-        if data is None:
-            path.unlink(missing_ok=True)
-            return
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(data)      # 디스크가 가득 차 못 쓰면 지금 파일이라도 온전히 남게
-        os.replace(tmp, path)
+    """워드 양식 파일을 바꾸기 전 내용으로 되돌린다. data가 None이면 없던 파일이라 지운다."""
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)      # 쓰다 만 파일이 양식으로 남지 않게
+    os.replace(tmp, path)
 
 
 def count_trial(name, paths, edits, done):
@@ -150,14 +149,20 @@ def save_unpicked(off):
 
 
 def delete_custom_type(name):
-    """확정해 둔 새 문서 종류를 지운다(다음부터는 처음 보는 종류로 읽음)."""
+    """확정해 둔 새 문서 종류를 지우고, 지운 항목을 돌려준다(다음부터는 처음 보는 종류로 읽음)."""
     with _lock:
         data = _custom_raw(strict=True)
         if name not in data:
             raise ValueError(f"'{name}' 문서 종류가 없어요")
-        del data[name]
+        entry = data.pop(name)
         _write(data)
-    return custom_types()
+    return entry
+
+
+def restore_custom_type(name, entry):
+    """지운 문서 종류를 다시 넣는다. 그사이 바뀐 다른 종류는 그대로 둔다. 순서는 맨 뒤가 된다."""
+    with _lock:
+        _write({**_custom_raw(strict=True), name: entry})
 
 
 def forms_dir():

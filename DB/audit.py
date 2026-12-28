@@ -2,14 +2,18 @@
 from contextlib import contextmanager
 from typing import Iterator
 
-from DB.accounts import Account, connect, record
+from DB.accounts import Account, _check_admin, connect, record
 
 
 @contextmanager
-def logged(who: Account, kind: str, action: str, target: str, before: str = "", after: str = "", result_id: str | None = None) -> Iterator[None]:
+def logged(who: Account, kind: str, action: str, target: str, before: str = "", after: str = "", result_id: str | None = None,
+           admin: bool = False) -> Iterator[None]:
     """기록을 먼저 넣고 안의 일을 한 뒤 저장한다. 기록을 못 넣으면 안의 일을 하지 않고, 안에서 예외가 나면 기록도 없던 일이 된다.
+    admin: 관리자만 하는 일. 권한을 확인하고 저장하는 사이에 지워졌거나 직원이 됐으면 하지 않는다.
     안에서 accounts의 저장 함수를 부르지 않는다(연결이 둘이면 서로 기다린다)."""
     with connect(write=True) as db:
+        if admin:
+            who = _check_admin(db, who.id)
         record(db, who, kind, action, target, before, after, result_id)
         yield
 

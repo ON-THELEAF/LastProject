@@ -1,4 +1,6 @@
 """양식·계정 변경 기록(FEAT-037). 비밀번호와 이름은 모두 가짜이고 DB와 양식은 tmp_path에만 만든다."""
+import contextlib
+import json
 import sqlite3
 from pathlib import Path
 
@@ -8,7 +10,7 @@ import web_api
 from conftest import ME, make_docx
 from DB import accounts, audit, storage
 from service import DesktopService
-from test_account_web import NEW, run  # noqa: F401
+from test_account_web import NEW, half_sent, run, staff  # noqa: F401
 from test_accounts import PW, NEW_PW, boss, db, error, place, sql  # noqa: F401
 from test_browser_save import PASSWORD, site  # noqa: F401
 from test_form_register import BOX, SIGN, TITLE, field
@@ -42,10 +44,13 @@ def commit_fails(monkeypatch):
     class Full(sqlite3.Connection):
         def commit(self):
             if self.in_transaction:      # 읽기만 하는 연결은 그대로
+                meanwhile()
                 raise sqlite3.OperationalError("database or disk is full")
-    real = sqlite3.connect
+    real, meanwhile = sqlite3.connect, lambda: None
 
-    def start():
+    def start(just_before=lambda: None):
+        nonlocal meanwhile
+        meanwhile = just_before
         monkeypatch.setattr(accounts.sqlite3, "connect", lambda *a, **k: real(*a, factory=Full, **k) if k.get("uri") else real(*a, **k))
     yield start
 
@@ -67,7 +72,7 @@ def test_failed_change_leaves_no_row(db):  # noqa: F811
     assert audit.audit_list() == []
 
 
-def test_unwritable_log_stops_the_change(db):  # noqa: F811
+def test_unwritable_log_stops_the_change(db, boss):  # noqa: F811
     storage.save_custom_type("시험 양식", ["성명"])
     block(db)
     before = storage.custom_path().read_bytes()
@@ -152,8 +157,65 @@ def test_forms_are_put_back_when_the_row_is_not_saved(site, words, commit_fails)
     assert {p: p.read_bytes() for p in [storage.custom_path(), *folder.iterdir()]} == before
     storage.custom_path().unlink()
     ask(site, "register_form", name="위임장", fields=FIELDS, anchors=TITLE)
-    assert not storage.custom_path().exists()
+    assert storage.custom_types() == {}
     assert sql(accounts.db_path(), "SELECT count(*) FROM audit") == [(len(old),)]
+
+
+@pytest.mark.parametrize("name,body", [("register_form", {"name": "위임장", "fields": FIELDS, "anchors": TITLE}), ("delete_form", {"name": "지울 양식"})],
+                         ids=["등록", "삭제"])
+def test_trial_count_saved_meanwhile_is_kept(site, commit_fails, name, body):  # noqa: F811
+    """기록을 저장하지 못해 되돌릴 때, 그사이 다른 직원의 저장이 줄인 시험 기간 건수를 옛 값으로 덮어쓰지 않는다."""
+    storage.save_custom_type("지울 양식", ["성명"], trial=True)
+    storage.save_custom_type("뒤 양식", ["성명"])
+    paper = site.root / "a.png"
+    paper.write_bytes(b"x")
+    commit_fails(lambda: storage.count_trial("시험 양식", [paper], {}, True))
+    assert "error" in ask(site, name, **body)[1]
+    assert {f["name"]: f["trial_left"] for f in site.api.form_list()} == {"시험 양식": 4, "지울 양식": 5, "뒤 양식": 0}
+
+
+def test_deleted_form_comes_back_with_its_newest_count(site, commit_fails, monkeypatch):  # noqa: F811
+    """지우기 바로 앞에 줄어든 건수도 지킨다."""
+    paper, real = site.root / "a.png", storage.delete_custom_type
+    paper.write_bytes(b"x")
+    monkeypatch.setattr(site.api.svc, "delete_custom_type", lambda name: (storage.count_trial(name, [paper], {}, True), real(name))[1], raising=False)
+    commit_fails()
+    assert "error" in ask(site, "delete_form", name="시험 양식")[1]
+    assert site.api.form_list()[0]["trial_left"] == 4
+
+
+@pytest.mark.parametrize("end", ["지움", "직원으로"])
+def test_admin_removed_meanwhile_changes_no_form(site, staff, words, end):  # noqa: F811
+    folder, add = words
+    kept = add()["ok"]
+    accounts.set_role(2, "admin")
+    up = ask_upload(site, staff)
+    calls = [("register_form", {"name": "위임장", "fields": FIELDS, "anchors": TITLE}), ("delete_form", {"name": "시험 양식"}),
+             ("add_template", {"path": up}), ("remove_template", {"id": kept["id"]})]
+    with contextlib.ExitStack() as stack:
+        finishes = [stack.enter_context(half_sent(site, name, json.dumps(body).encode(), Cookie=staff)) for name, body in calls]
+        accounts.delete_account(2) if end == "지움" else accounts.set_role(2, "staff")
+        rows_before, files = audit.audit_list(), {p: p.read_bytes() for p in [storage.custom_path(), *folder.iterdir()]}
+        assert [finish() for finish in finishes] == [(200, {"error": "관리자만 할 수 있어요"})] * 4
+    assert audit.audit_list() == rows_before and {p: p.read_bytes() for p in [storage.custom_path(), *folder.iterdir()]} == files
+
+
+def ask_upload(site, cookie):  # noqa: F811
+    return json.loads(site("upload", Cookie=cookie, **{"X-Batch": "b", "X-Name": "new.docx"})[1])["ok"]
+
+
+def test_word_lock_file_is_refused_before_saving(site, words):  # noqa: F811
+    """목록에 보이지 않는 이름이라, 저장하면 지울 수도 없는 파일이 기록 없이 남는다."""
+    folder, add = words
+    add()
+    before = audit.audit_list()
+    assert "임시 파일" in add("~$계약.docx")["error"]
+    assert [p.name for p in folder.iterdir()] == ["계약.docx"] and audit.audit_list() == before
+
+
+def test_db_error_text_fits_reading_too(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(accounts, "list_accounts", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("disk I/O error")))
+    assert ask(site, "accounts")[1]["error"] == "사무소.db 파일을 읽거나 쓰지 못했어요 — 잠시 뒤 다시 해 보세요"
 
 
 def test_half_written_word_form_is_removed(site, words, monkeypatch):  # noqa: F811

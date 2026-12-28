@@ -21,7 +21,9 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr(web_api, "UPLOADS", tmp_path / "up")
     monkeypatch.setattr(rp, "ocr_items", lambda ocr, path: [
         {"text": "위임장", "x0": 40, "x1": 60, "y0": 10, "y1": 30, "cx": 50, "cy": 20, "score": 1.0}])
-    accounts.prepare()      # 양식을 바꾸면 변경 기록을 적는다
+    accounts.prepare()      # 양식은 관리자만 바꾸고 변경 기록을 적는다
+    monkeypatch.setitem(accounts.SCRYPT, "n", 2)
+    accounts.add_account("admin", "김관리", "admin", "가짜비밀번호1234", first=True)
     svc = DesktopService.__new__(DesktopService)
     svc.engine = SimpleNamespace(get=lambda: (None, None, None))
     svc.status = lambda: {"models_ok": True}
