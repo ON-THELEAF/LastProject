@@ -122,7 +122,7 @@ class Api:
 
     def _run(self, job) -> int:
         job.used = self.used_names
-        job.owner, job.left = _me(), len(job.groups)      # left: 아직 끝나지 않은 문서 수
+        job.owner, job.left, job.started = _me(), len(job.groups), False      # left: 아직 끝나지 않은 문서 수, started: 차례가 왔는지
         end = {"type": "finished", "ok": 0, "fail": 0}
 
         def add(e: dict, docs: int = 0) -> None:
@@ -146,6 +146,8 @@ class Api:
                     self.queue.remove(job)
                     add(end)
                     self._turn.notify_all()
+                for s in (job.progress, job.doc_done, job.doc_failed, job.skipped, job.finished):
+                    s.disconnect()      # 연결이 남으면 끝난 작업과 문서 값(다시 읽기의 변경 기록)이 메모리에서 풀리지 않는다
         with self._turn:
             keep = {j.owner for j in self.queue}
             old = time.monotonic() - INBOX_KEEP_SECONDS
@@ -163,9 +165,10 @@ class Api:
                 ahead = sum(j.left for j in self.queue[:self.queue.index(job)])
                 # 창의 맨 앞 작업만 알린다: 같은 창이 읽는 중이면 그 진행 문구를 덮지 않게
                 if ahead and ahead != said and next(j for j in self.queue if j.owner == job.owner) is job:
-                    add({"type": "progress", "text": f"앞에 문서 {ahead}건이 있어요"})
+                    add({"type": "progress", "text": f"앞에 문서 {ahead}건이 있어요", "ahead": ahead})
                     said = ahead
                 self._turn.wait()
+            job.started = True
 
     @property
     def rereading(self) -> set[str]:
@@ -208,8 +211,18 @@ class Api:
         me = _me()
         with self._turn:
             for job in self.queue:
-                if job.owner == me:
+                if job.owner != me:
+                    continue
+                if job.started:
                     job.skip.add(path)
+                    continue
+                # 차례가 오지 않은 작업: 앞사람을 기다리지 않고 바로 뺀다
+                gone = [g for g in job.groups if str(g[0]) == path]
+                job.groups = [g for g in job.groups if g not in gone]
+                for g in gone:
+                    job.skipped.emit([str(p) for p in g])
+                if not job.groups:
+                    self._cancel([job])
 
     def page_images(self, doc: dict) -> list[dict]:
         if doc.get("files"):

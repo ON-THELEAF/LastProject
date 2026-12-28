@@ -119,7 +119,7 @@ def test_rereading_doc_is_refused_until_done(site, docs, monkeypatch):
 
         def __init__(self):
             for n in ("progress", "doc_done", "doc_failed", "skipped", "finished"):
-                setattr(self, n, type("S", (), {"connect": lambda *a: None})())
+                setattr(self, n, type("S", (), {"connect": lambda *a: None, "disconnect": lambda *a: None})())
             self.rejected = []
 
         def run(self):

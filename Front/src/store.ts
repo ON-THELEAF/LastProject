@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { call, DOCX_REJECT, MAX_UPLOAD, READ_EXT, report, reviewCount, TOO_BIG, upload, type Doc, type Field, type PageImage } from "./api";
+import { call, cancelOnLeave, DOCX_REJECT, MAX_UPLOAD, READ_EXT, report, reviewCount, TOO_BIG, upload, type Doc, type Field, type PageImage } from "./api";
 
 type Waiting = { name: string; path: string; reading: boolean; group: string }; // group: 한 문서로 읽는 묶음의 첫 파일 경로
 type Failed = { name: string; reason: string };
 type ReaderEvent =
-  | { type: "progress"; text: string }
+  | { type: "progress"; text: string; ahead?: number } // ahead: 차례를 기다릴 때만, 앞에 남은 문서 수
   | { type: "done"; doc: Doc }
   | { type: "failed"; name: string; reason: string; files: string[] }
   | { type: "skipped"; files: string[] }
@@ -18,6 +18,7 @@ export function useReaderStore() {
   const [failed, setFailed] = useState<Failed[]>([]);
   const [jobs, setJobs] = useState(0);
   const [progress, setProgress] = useState("");
+  const [ahead, setAhead] = useState(0); // 다른 창의 문서를 기다리는 중이면 앞에 남은 수
   const [images, setImages] = useState<Record<string, PageImage[] | "loading">>({});
   const [rereading, setRereading] = useState<string[]>([]); // 양식을 바꿔 다시 읽는 문서(json_path)
   const [queue, setQueue] = useState<string[]>([]); // 읽기를 맡긴 순서(문서의 첫 파일 경로). 끝난 것도 남으므로 아래 order로 걸러 쓴다
@@ -70,8 +71,19 @@ export function useReaderStore() {
   }, [jobs]);
 
 
+  // 창을 닫거나 새로 고치면 맡긴 읽기를 멈출 사람이 없다: 떠날 때 취소한다
+  const reading = jobs > 0;
+  useEffect(() => {
+    if (!reading) return;
+    window.addEventListener("pagehide", cancelOnLeave);
+    return () => window.removeEventListener("pagehide", cancelOnLeave);
+  }, [reading]);
+
   function apply(e: ReaderEvent) {
-    if (e.type === "progress") setProgress(e.text);
+    if (e.type === "progress") {
+      setProgress(e.text);
+      setAhead(e.ahead ?? 0);
+    }
     if (e.type === "done" && latest.current.some((d) => d.json_path === e.doc.json_path)) {
       // 양식을 바꿔 다시 읽은 문서: 그 자리에서 바꾸고, 그 양식에서 지난번에 뺀 칸은 뺀다
       const off = remembered.current[e.doc.doc_name] ?? [];
@@ -101,7 +113,9 @@ export function useReaderStore() {
   // 모든 작업이 끝나면(취소 포함) 남은 파일은 다시 '읽기 대기'
   useEffect(() => {
     if (jobs) return;
+    if (since.current) readEvents().catch(() => {}); // 마지막 소식까지 받았다고 알려 서버에서 문서 값을 지운다. 실패하면 다음 읽기 때 지워진다
     setProgress("");
+    setAhead(0);
     setRereading([]);
     setQueue([]);
     setWaiting((w) => w.map((x) => ({ ...x, reading: false })));
@@ -207,7 +221,8 @@ export function useReaderStore() {
     waiting,
     order,
     failed,
-    reading: jobs > 0,
+    reading,
+    ahead,
     progress,
     images,
     current,

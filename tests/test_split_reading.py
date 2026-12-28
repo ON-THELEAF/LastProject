@@ -1,6 +1,8 @@
 """읽기 소식·취소·대기 줄을 직원과 창마다 나눈다. 값은 모두 가짜."""
 import contextvars
+import gc
 import threading
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -107,6 +109,56 @@ def test_cancelled_job_does_not_wait_for_others(api):
     assert api.seen == ["a.png"] and [j.owner for j in api.queue] == [(1, "w1")]
 
 
+def test_one_waiting_document_is_cancelled_at_once(api):
+    with as_(GAP):
+        read(api, "a.png")
+    until(lambda: api.seen)
+    with as_(EUL):
+        files = read(api, "b.png", "c.png")
+    with as_(GAP, "w2"):
+        read(api, "d.png")
+        until(lambda: [e.get("ahead") for e in api.read_events()["events"]] == [3])
+    with as_(EUL):
+        api.cancel_current(files[0])
+        assert [e["files"] for e in api.read_events()["events"] if e["type"] == "skipped"] == [[files[0]]]
+    with as_(GAP, "w2"):        # 뒤에서 기다리는 창의 수도 줄어든다
+        until(lambda: [e.get("ahead") for e in api.read_events()["events"]] == [3, 2])
+    assert api.seen == ["a.png"]
+    api.step.release(3)
+    until(lambda: not api.queue)
+    assert api.seen == ["a.png", "c.png", "d.png"]
+    with as_(EUL):
+        events = api.read_events()["events"]
+        assert [e["doc"]["files"] for e in events if e["type"] == "done"] == [[files[1]]] and types(api).count("skipped") == 1
+        assert events[-1] == {"type": "finished", "ok": 1, "fail": 0}
+
+
+def test_cancelling_the_only_waiting_document_ends_the_job(api):
+    with as_(GAP):
+        read(api, "a.png")
+    until(lambda: api.seen)
+    with as_(EUL):
+        files = read(api, "b.png")
+        api.cancel_current(files[0])
+        until(lambda: "finished" in types(api))
+        assert [t for t in types(api) if t != "progress"] == ["skipped", "finished"]
+    assert api.seen == ["a.png"] and [j.owner for j in api.queue] == [(1, "w1")]
+
+
+def test_finished_job_is_freed_from_memory(api):
+    """다시 읽기의 변경 기록(문서 값)이 프로그램을 끌 때까지 남지 않게."""
+    with as_(GAP):
+        read(api, "a.png")
+        job = weakref.ref(api.queue[0])
+        api.step.release()
+        until(lambda: not api.queue)
+
+    def freed():
+        gc.collect()
+        return job() is None
+    until(freed)
+
+
 def test_acknowledged_events_are_dropped(api):
     api.step.release()
     with as_(GAP):
@@ -146,6 +198,9 @@ def test_jobs_run_in_the_order_given(api):
 def test_waiting_message_has_no_names(api):
     def texts():
         return [e["text"] for e in api.read_events()["events"] if e["type"] == "progress"]
+
+    def ahead():
+        return [e.get("ahead") for e in api.read_events()["events"] if e["type"] == "progress"]
     with as_(GAP):
         read(api, "김하늘.png", "박서준.png")
     with as_(EUL):
@@ -153,6 +208,7 @@ def test_waiting_message_has_no_names(api):
         until(lambda: texts() == ["앞에 문서 2건이 있어요"])
         api.step.release()
         until(lambda: texts() == ["앞에 문서 2건이 있어요", "앞에 문서 1건이 있어요"])
+        assert ahead() == [2, 1]        # 화면은 글자가 아니라 이 값으로 기다리는 중인지 안다
     with as_(GAP):          # 자기 창의 문서를 읽는 중이면 "읽는 중" 문구를 덮지 않는다
         read(api, "d.png")
         threading.Event().wait(0.1)

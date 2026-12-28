@@ -52,7 +52,7 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
             </HStack>
           </HStack>
           {blocked && <Banner status="error" title="지금은 문서를 읽을 수 없어요" description={blocked} />}
-          {reading && <Banner status="info" icon={<Spinner />} title="문서를 읽는 중이에요" description={store.progress || "잠시만 기다려 주세요"} />}
+          {reading && <Banner status="info" icon={<Spinner />} title={store.ahead ? "차례를 기다리는 중이에요" : "문서를 읽는 중이에요"} description={store.progress || "잠시만 기다려 주세요"} />}
           {!reading && toPick.length > 0 && (
             <Banner
               status="success"
@@ -79,7 +79,7 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
                 description={w.reading && w.group !== w.path ? `${nameOf(w.group)} 문서와 한 문서로 읽어요` : undefined}
                 endContent={
                   w.reading ? (
-                    <Status variant={order.indexOf(w.group) ? "neutral" : "accent"} label={order.indexOf(w.group) ? `대기 ${order.indexOf(w.group)}번째` : "읽는 중"} />
+                    <Status variant={order.indexOf(w.group) || store.ahead ? "neutral" : "accent"} label={order.indexOf(w.group) ? `대기 ${order.indexOf(w.group)}번째` : store.ahead ? "대기" : "읽는 중"} />
                   ) : (
                     <HStack gap={2} vAlign="center">
                       <Status variant="neutral" label="읽기 전" />
@@ -93,7 +93,7 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
               <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} endContent={<Status variant="success" label="읽음" />} />
             ))}
             {docs.map((d) => (
-              <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} onClick={() => go("verify")} endContent={store.rereading.includes(d.json_path) ? <Status variant="accent" label="다시 읽는 중" /> : <Status variant="success" label="확인 화면에 있음" />} />
+              <ListItem key={d.json_path} label={d.source.join(", ")} description={d.doc_name} onClick={() => go("verify")} endContent={store.rereading.includes(d.json_path) ? <Status variant={store.ahead ? "neutral" : "accent"} label={store.ahead ? "다시 읽기 대기" : "다시 읽는 중"} /> : <Status variant="success" label="확인 화면에 있음" />} />
             ))}
             {failed.map((f, i) => (
               <ListItem key={`${f.name}-${i}`} label={f.name} description={<Text type="supporting">{f.reason}</Text>} endContent={<Status variant="error" label="읽지 못함" />} />
@@ -134,12 +134,12 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
         <Dialog isOpen={!!stopping} onOpenChange={(open) => !open && setStopping(null)} width={480} padding={4}>
           <VStack gap={4}>
             <VStack gap={1}>
-              <Heading level={3}>대기 중인 문서도 취소할까요?</Heading>
-              <Text>지금 읽는 문서: {stopping?.name}</Text>
-              <Text color="secondary">대기 중인 문서 {order.length - 1}건. 이미 읽은 결과는 남고, 취소한 파일은 "읽기 전"으로 돌아가요.</Text>
+              <Heading level={3}>{store.ahead ? "기다리는 문서를 모두 취소할까요?" : "대기 중인 문서도 취소할까요?"}</Heading>
+              <Text>{store.ahead ? "맨 앞 문서" : "지금 읽는 문서"}: {stopping?.name}</Text>
+              <Text color="secondary">대기 중인 문서 {store.ahead ? order.length : order.length - 1}건. 이미 읽은 결과는 남고, 취소한 파일은 "읽기 전"으로 돌아가요.</Text>
             </VStack>
             <HStack gap={2} hAlign="end">
-              <Button label="계속 읽기" variant="ghost" onClick={() => setStopping(null)} />
+              <Button label={store.ahead ? "계속 기다리기" : "계속 읽기"} variant="ghost" onClick={() => setStopping(null)} />
               <Button
                 label="모두 취소"
                 onClick={() => {
@@ -148,7 +148,7 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
                 }}
               />
               <Button
-                label="지금 문서만 취소"
+                label={store.ahead ? "맨 앞 문서만 취소" : "지금 문서만 취소"}
                 variant="primary"
                 onClick={() => {
                   store.cancelOne(stopping!.path);

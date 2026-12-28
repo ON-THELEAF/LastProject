@@ -50,10 +50,12 @@ export type Uploaded = { name: string; path: string };
 // 화면을 열 때(새로 고침 포함) 한 번 정한다. 서버가 읽기 소식과 취소를 이 번호로 나눈다
 const WINDOW = crypto.randomUUID().replaceAll("-", "");
 
-const post = (name: string, headers: Record<string, string>, body: BodyInit) =>
-  fetch(`/api/${name}`, { method: "POST", headers: { "X-BD": "1", "X-BD-Window": WINDOW, ...headers }, body }).catch(() => {
+const post = (name: string, headers: Record<string, string>, body: BodyInit, keepalive = false) =>
+  fetch(`/api/${name}`, { method: "POST", headers: { "X-BD": "1", "X-BD-Window": WINDOW, ...headers }, body, keepalive }).catch(() => {
     throw new Error("서버와 연결되지 않았어요. 프로그램이 켜져 있는지 확인하고 다시 해 보세요");
   });
+// 창을 닫거나 새로 고칠 때: 화면이 사라져도 요청은 끝까지 가게(keepalive) 보낸다. 알릴 화면이 없으므로 오류는 버린다
+export const cancelOnLeave = () => void post("cancel_all", {}, "{}", true).catch(() => {});
 // 서버(web_app.py MAX_JSON)와 같은 한도. upload의 MAX_UPLOAD처럼 보내기 전에 본다
 export const MAX_JSON = 20 * 2 ** 20;
 const postJson = async (name: string, body: object) => {
