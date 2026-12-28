@@ -110,7 +110,7 @@ svc = DesktopService(models)
 | `form_names()` | 등록된 양식 이름 |
 | `unpicked()` / `save_unpicked(off)` | 양식마다 지난번에 뺀 칸 이름. 등록 양식만 기억해요 |
 | `preview_groups(files)` / `read_start(files, separate)` | 한 문서로 묶일 파일들 / `separate`의 파일은 묶지 않고 따로 읽기 |
-| `cancel_current(path)` / `cancel_all()` | 첫 파일이 `path`인 문서만 취소(`skipped` 소식, 대기는 계속) / 모두 취소 |
+| `cancel_current(path)` / `cancel_all()` | 첫 파일이 `path`인 문서만 취소(`skipped` 소식, 대기는 계속) / 이 창이 맡긴 읽기만 모두 취소 |
 | `export_sheets(docs, shape, mask)` | 엑셀에 저장될 시트들 `[{name, rows}]`(머리줄 포함, 가릴 값은 가림). 내보내기 화면의 표(결정 73·88). `shape`: `"doc"` 문서당 한 줄(기본) · `"field"` 칸당 한 줄 |
 | `undo(field)` / `review_left(docs)` | 되돌리기 / 남은 확인 칸 수 |
 

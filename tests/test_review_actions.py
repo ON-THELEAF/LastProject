@@ -167,7 +167,7 @@ def api(tmp_path, monkeypatch):
 
 def finish(api, jobs=1):
     for _ in range(500):
-        if sum(e["type"] == "finished" for e in api.events) >= jobs:
+        if sum(e["type"] == "finished" for e in api.read_events()["events"]) >= jobs:
             return
         threading.Event().wait(0.01)
     raise AssertionError("작업이 끝나지 않음")
@@ -190,18 +190,18 @@ def test_cancel_current_only_keeps_reading_the_queue(api):
     api.hold.clear()
     api.cancel_current(files[0])
     finish(api)
-    assert [e["files"] for e in api.events if e["type"] == "skipped"] == [[files[0]]]
-    assert [e["doc"]["files"] for e in api.events if e["type"] == "done"] == [[files[1]]]
+    assert [e["files"] for e in api.read_events()["events"] if e["type"] == "skipped"] == [[files[0]]]
+    assert [e["doc"]["files"] for e in api.read_events()["events"] if e["type"] == "done"] == [[files[1]]]
 
 
 def test_reread_uses_chosen_form_and_same_result_file(api):
     api.read_start([api.put("a.png")])
     finish(api)
-    doc = next(e["doc"] for e in api.events if e["type"] == "done")
+    doc = next(e["doc"] for e in api.read_events()["events"] if e["type"] == "done")
     doc["doc_name"], doc["fields"] = "을", [export.decide(F("성명", "김하늘", kind="name"), "김하늘", "confirmed")]
     api.reread(doc, "갑")
     finish(api, 2)
-    docs = [e["doc"] for e in api.events if e["type"] == "done"]
+    docs = [e["doc"] for e in api.read_events()["events"] if e["type"] == "done"]
     assert api.seen[1][1] == "갑" and docs[0]["json_path"] == docs[1]["json_path"]
     h = docs[1]["history"][0]
     assert (h["before"], h["after"], h["fields"][0]["history"][0]["action"]) == ("을", "갑", "승인")

@@ -47,8 +47,11 @@ export type MakeDoc = { name: string; values: Record<string, string>; notes?: un
 
 export type Uploaded = { name: string; path: string };
 
+// 화면을 열 때(새로 고침 포함) 한 번 정한다. 서버가 읽기 소식과 취소를 이 번호로 나눈다
+const WINDOW = crypto.randomUUID().replaceAll("-", "");
+
 const post = (name: string, headers: Record<string, string>, body: BodyInit) =>
-  fetch(`/api/${name}`, { method: "POST", headers: { "X-BD": "1", ...headers }, body }).catch(() => {
+  fetch(`/api/${name}`, { method: "POST", headers: { "X-BD": "1", "X-BD-Window": WINDOW, ...headers }, body }).catch(() => {
     throw new Error("서버와 연결되지 않았어요. 프로그램이 켜져 있는지 확인하고 다시 해 보세요");
   });
 // 서버(web_app.py MAX_JSON)와 같은 한도. upload의 MAX_UPLOAD처럼 보내기 전에 본다

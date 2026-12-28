@@ -115,7 +115,7 @@ def test_rereading_doc_is_refused_until_done(site, docs, monkeypatch):
     go, started = threading.Event(), threading.Event()
 
     class Job:
-        current = []
+        current, cancelled = [], False
 
         def __init__(self):
             for n in ("progress", "doc_done", "doc_failed", "skipped", "finished"):
@@ -181,7 +181,7 @@ def test_crashed_reread_does_not_block_saving_forever(site, docs, monkeypatch):
         if not site.api.rereading:
             break
         threading.Event().wait(0.02)
-    assert [e["type"] for e in site.api.events][-1] == "finished"
+    assert [e["type"] for e in site.api.read_events()["events"]][-1] == "finished"
     assert site("export_file", b)[1].startswith(b"PK")
 
 

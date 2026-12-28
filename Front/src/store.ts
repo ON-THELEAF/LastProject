@@ -41,6 +41,7 @@ export function useReaderStore() {
     call<Record<string, string[]>>("unpicked").then(remember).catch(report);
   }, []);
 
+  const readEvents = () => call<{ events: ReaderEvent[]; next: number; gone: boolean }>("read_events", { since: since.current });
   useEffect(() => {
     if (!jobs) return;
     let stop = false;
@@ -48,9 +49,13 @@ export function useReaderStore() {
     // 앞 요청이 끝난 뒤에 다음을 부른다(모델을 불러오느라 늦어져도 같은 소식을 두 번 받지 않게)
     const poll = async () => {
       try {
-        const res = await call<{ events: ReaderEvent[]; next: number }>("read_events", { since: since.current });
+        const res = await readEvents();
         if (stop) return;
         since.current = res.next;
+        if (res.gone) {
+          setJobs(0);
+          return report("읽기 결과를 이어받지 못했어요. 파일을 다시 넣어 주세요");
+        }
         res.events.forEach(apply);
       } catch (err) {
         if (!stop) setProgress(err instanceof Error ? err.message : String(err));
@@ -118,9 +123,11 @@ export function useReaderStore() {
     }
   };
 
-  // 새로 고친 뒤라면 예전 소식은 건너뛴다
-  const skipOld = async () => {
-    if (!jobs) since.current = (await call<{ next: number }>("read_events", { since: Number.MAX_SAFE_INTEGER })).next;
+  // 하루 넘게 쉰 창의 소식함은 서버가 지웠을 수 있다: 새 소식함의 번호에 맞춘다(안 맞추면 새 결과를 이어받지 못한다)
+  const syncSince = async () => {
+    if (jobs) return;
+    const res = await readEvents();
+    if (res.gone) since.current = res.next;
   };
 
   const todo = waiting.filter((w) => !w.reading);
@@ -133,7 +140,7 @@ export function useReaderStore() {
     starting.current = true; // 빠르게 두 번 눌러도 한 번만 시작한다
     const first = new Map(groups.flatMap((g) => g.map((p) => [p, split.includes(p) ? p : g[0]] as const)));
     try {
-      await skipOld();
+      await syncSince();
       await call("read_start", { files: [...first.keys()], separate: split });
       setQueue((q) => [...q, ...new Set(first.values())]);
       // 읽는 순서대로 뒤에 붙인다(대기 순번)
@@ -154,7 +161,7 @@ export function useReaderStore() {
     if (rereading.includes(doc.json_path)) return;
     setRereading((r) => [...r, doc.json_path]);
     try {
-      await skipOld();
+      await syncSince();
       await saving.current; // 앞의 저장이 다시 읽은 결과를 덮어쓰지 않게
       await call("reread", { doc, form });
       setQueue((q) => [...q.filter((p) => p !== doc.files[0]), doc.files[0]]);

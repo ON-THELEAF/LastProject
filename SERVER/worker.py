@@ -77,6 +77,10 @@ class ReadJob(QObject):
         """지금 읽는 문서도 바로 멈춘다(그 문서 결과는 버림). 이미 끝난 문서의 JSON은 남는다."""
         self._cancel.set()
 
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
     @staticmethod
     def _stem(paths) -> str:
         return re.sub(r"_p\d+$", "", Path(paths[0]).stem)

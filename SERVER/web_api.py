@@ -10,18 +10,22 @@ import os
 import re
 import shutil
 import threading
+import time
 import uuid
 import zipfile
 from datetime import datetime
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 
 from Fuc.redact.redact import check_mask, copy_name
 from Fuc.view.view import image_payload
+from access import caller
 
 UPLOADS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BridgeDocs" / "uploads"
+INBOX_KEEP_SECONDS = 24 * 60 * 60
 
 
 def docx_paragraphs(path: Path) -> list[str]:
@@ -39,14 +43,27 @@ def _plain(path) -> Path:
     return Path(os.path.abspath(path))
 
 
+@dataclass
+class Inbox:
+    """창 하나의 읽기 소식함."""
+    events: list[dict] = field(default_factory=list)
+    base: int = 0       # events 맨 앞의 번호. 화면이 받은 소식은 지우고 이 번호만 올린다
+    polled: float = field(default_factory=time.monotonic)      # 화면이 마지막으로 물은 때
+
+
+def _me() -> tuple[int, str]:
+    who = caller.get()
+    return who.account.id, who.window
+
+
 class Api:
     def __init__(self, svc):
         self.svc = svc
-        self.events: list[dict] = []          # 읽기 작업 소식(화면이 since로 이어서 가져감)
-        self.jobs: list = []
+        self.inbox: dict[tuple[int, str], Inbox] = {}      # (계정, 창)마다 읽기 작업 소식
+        self.queue: list = []                 # 끝나지 않은 읽기 작업(ReadJob). 맨 앞만 읽고 뒤는 기다린다
+        self._turn = threading.Condition()    # inbox·queue·_ocr_busy는 이것을 잡고 바꾼다
+        self._ocr_busy = False                # 읽기가 아닌 일(가린 사본·빈 서식)이 OCR을 쓰는 중
         self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
-        self._read_lock = threading.Lock()    # 읽기 작업은 한 번에 하나(뒤에 넣은 작업은 기다림)
-        self.rereading: set[str] = set()      # 양식을 바꿔 다시 읽는 중인 결과 JSON
         # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
         shutil.rmtree(UPLOADS, ignore_errors=True)
 
@@ -98,7 +115,6 @@ class Api:
         job.extra = {"history": [*doc.get("history", []), {
             "at": datetime.now().isoformat(timespec="seconds"), "action": "양식 바꿔 다시 읽기", "before": doc["doc_name"], "after": form or "양식 없음",
             "fields": [{"label": f["label"], "history": f["history"]} for f in doc["fields"] if f.get("history")]}]}
-        self.rereading.add(doc["json_path"])
         return self._run(job)
 
     def form_names(self) -> list[str]:
@@ -106,34 +122,94 @@ class Api:
 
     def _run(self, job) -> int:
         job.used = self.used_names
-        add = self.events.append
+        job.owner, job.left = _me(), len(job.groups)      # left: 아직 끝나지 않은 문서 수
+        end = {"type": "finished", "ok": 0, "fail": 0}
+
+        def add(e: dict, docs: int = 0) -> None:
+            with self._turn:
+                self.inbox[job.owner].events.append(e)
+                job.left -= docs
+                if docs:        # 기다리는 창에 앞의 문서 수를 다시 알린다
+                    self._turn.notify_all()
         job.progress.connect(lambda t: add({"type": "progress", "text": t}), Qt.DirectConnection)
-        job.doc_done.connect(lambda d: add({"type": "done", "doc": d}), Qt.DirectConnection)
-        job.doc_failed.connect(lambda n, r: add({"type": "failed", "name": n, "reason": r, "files": [str(p) for p in job.current]}), Qt.DirectConnection)
-        job.skipped.connect(lambda fs: add({"type": "skipped", "files": fs}), Qt.DirectConnection)
-        job.finished.connect(lambda a, b: add({"type": "finished", "ok": a, "fail": b}), Qt.DirectConnection)
-        self.jobs.append(job)
+        job.doc_done.connect(lambda d: add({"type": "done", "doc": d}, 1), Qt.DirectConnection)
+        job.doc_failed.connect(lambda n, r: add({"type": "failed", "name": n, "reason": r, "files": [str(p) for p in job.current]}, 1 if job.current else 0), Qt.DirectConnection)
+        job.skipped.connect(lambda fs: add({"type": "skipped", "files": fs}, 1), Qt.DirectConnection)
+        job.finished.connect(lambda a, b: end.update(ok=a, fail=b), Qt.DirectConnection)
 
         def run():
             try:
-                with self._read_lock:
-                    job.run()
-            finally:
-                self.rereading.discard(job.target)     # 예외로 끝나도 저장이 막힌 채로 남지 않게
-        threading.Thread(target=run, daemon=True).start()
+                self._wait_turn(job, add)
+                job.run()
+            finally:        # 예외로 끝나도 뒤의 작업과 저장이 막힌 채로 남지 않게
+                with self._turn:        # 한 번에: 화면이 finished를 받았으면 줄에서도 이미 빠져 있다
+                    self.queue.remove(job)
+                    add(end)
+                    self._turn.notify_all()
+        with self._turn:
+            keep = {j.owner for j in self.queue}
+            old = time.monotonic() - INBOX_KEEP_SECONDS
+            self.inbox = {k: b for k, b in self.inbox.items() if k in keep or b.polled > old}
+            self.inbox.setdefault(job.owner, Inbox())
+            threading.Thread(target=run, daemon=True).start()
+            self.queue.append(job)      # 스레드가 시작된 뒤에: 시작하지 못한 작업이 줄을 막지 않게(스레드는 _turn을 기다린다)
         return len(job.groups) + len(job.rejected)
 
+    def _wait_turn(self, job, add) -> None:
+        """줄의 맨 앞이 될 때까지 기다린다. 취소된 작업은 모델을 쓰지 않으므로 기다리지 않는다."""
+        said = 0
+        with self._turn:
+            while not job.cancelled and (self._ocr_busy or self.queue[0] is not job):
+                ahead = sum(j.left for j in self.queue[:self.queue.index(job)])
+                # 창의 맨 앞 작업만 알린다: 같은 창이 읽는 중이면 그 진행 문구를 덮지 않게
+                if ahead and ahead != said and next(j for j in self.queue if j.owner == job.owner) is job:
+                    add({"type": "progress", "text": f"앞에 문서 {ahead}건이 있어요"})
+                    said = ahead
+                self._turn.wait()
+
+    @property
+    def rereading(self) -> set[str]:
+        """양식을 바꿔 다시 읽는 중인 결과 JSON."""
+        with self._turn:
+            return {j.target for j in self.queue if j.target}
+
     def read_events(self, since: int = 0) -> dict:
-        return {"events": self.events[since:], "next": len(self.events)}
+        """이 창의 소식. since 앞의 것은 화면이 받은 것으로 보고 지운다. gone: 이어받을 수 없음(소식함이 없거나 번호가 맞지 않음)."""
+        with self._turn:
+            box = self.inbox.get(_me())
+            if box is None:
+                return {"events": [], "next": 0, "gone": True}
+            box.polled = time.monotonic()
+            end = box.base + len(box.events)
+            if not box.base <= since <= end:
+                return {"events": [], "next": end, "gone": True}
+            del box.events[:since - box.base]
+            box.base = since
+            return {"events": list(box.events), "next": end, "gone": False}
 
     def cancel_all(self) -> None:
-        for job in self.jobs:
+        """이 창이 맡긴 읽기를 모두 취소한다."""
+        me = _me()
+        with self._turn:
+            self._cancel([j for j in self.queue if j.owner == me])
+
+    def _stop_everyone(self) -> None:
+        """프로그램을 닫을 때: 부른 사람 없이 모두의 읽기를 멈춘다."""
+        with self._turn:
+            self._cancel(self.queue)
+
+    def _cancel(self, jobs: list) -> None:
+        for job in jobs:
             job.cancel()
+        self._turn.notify_all()     # 줄에서 기다리던 작업은 바로 끝난다
 
     def cancel_current(self, path: str) -> None:
-        """이 문서(첫 파일 경로)만 취소한다. 대기 문서는 계속 읽는다(SPEC-013)."""
-        for job in self.jobs:
-            job.skip.add(path)
+        """이 창이 맡긴 문서(첫 파일 경로) 하나만 취소한다. 대기 문서는 계속 읽는다(SPEC-013)."""
+        me = _me()
+        with self._turn:
+            for job in self.queue:
+                if job.owner == me:
+                    job.skip.add(path)
 
     def page_images(self, doc: dict) -> list[dict]:
         if doc.get("files"):
@@ -181,12 +257,16 @@ class Api:
     @contextmanager
     def _ocr_alone(self, after: str):
         """OCR을 읽기 작업과 같이 쓰지 않는다: 읽는 중이면 기다리지 않고 거절한다."""
-        if not self._read_lock.acquire(blocking=False):
-            raise ValueError(f"문서를 읽는 중이에요 — {after}")
+        with self._turn:
+            if self.queue or self._ocr_busy:
+                raise ValueError(f"문서를 읽는 중이에요 — {after}")
+            self._ocr_busy = True
         try:
             yield
         finally:
-            self._read_lock.release()
+            with self._turn:
+                self._ocr_busy = False
+                self._turn.notify_all()
 
     def blank_form(self, files: list[str]) -> dict:
         """올린 빈 서식 → {"pages": 쪽 이미지, "anchors": 인쇄 글자 위치}. 올린 파일은 읽자마자 지운다(성공·실패 모두)."""

@@ -463,11 +463,11 @@ def test_same_file_name_in_later_job_does_not_overwrite_result(tmp_path, monkeyp
     monkeypatch.setattr(svc, "status", lambda: {"models_ok": True})
     api = web_api.Api(svc)
     for batch in ("a", "b"):
-        n = len(api.events)
+        n = api.read_events()["next"]
         api.read_start([api.save_upload(batch, "신청서.png", b"x")])
         for _ in range(200):
-            if any(e["type"] == "finished" for e in api.events[n:]):
+            if any(e["type"] == "finished" for e in api.read_events()["events"][n:]):
                 break
             time.sleep(0.02)
-    names = [Path(e["doc"]["json_path"]).name for e in api.events if e["type"] == "done"]
+    names = [Path(e["doc"]["json_path"]).name for e in api.read_events()["events"] if e["type"] == "done"]
     assert names == ["신청서.json", "신청서 (2).json"]

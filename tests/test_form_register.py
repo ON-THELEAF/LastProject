@@ -77,9 +77,9 @@ def test_blank_form_never_touches_files_outside_uploads(api, tmp_path):
 
 def test_blank_form_waits_for_no_one(api):
     path = api.save_upload("a", "빈.png", b"xx")
-    with api._read_lock:            # 문서를 읽는 중: OCR 하나를 둘이 같이 쓰지 않는다
-        with pytest.raises(ValueError, match="읽는 중"):
-            api.blank_form([path])
+    api.queue.append(object())      # 문서를 읽는 중: OCR 하나를 둘이 같이 쓰지 않는다
+    with pytest.raises(ValueError, match="읽는 중"):
+        api.blank_form([path])
 
 
 def test_reading_pages_leaves_no_image_in_temp(tmp_path, monkeypatch):

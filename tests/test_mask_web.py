@@ -89,7 +89,7 @@ def test_copy_failure_leaves_nothing(site, doc, monkeypatch):
     before = files(site)
     monkeypatch.setattr(redact, "piece_rects", lambda *a: 1 / 0)
     assert "error" in ask(site, "masked_copy", doc=doc, mask=SAFE)
-    assert files(site) == before and not site.api._read_lock.locked()
+    assert files(site) == before and not site.api._ocr_busy
 
 
 def test_copy_is_refused_when_pages_do_not_match(site, doc, monkeypatch):
@@ -117,8 +117,9 @@ def test_copy_only_opens_uploads_of_this_result_folder(site, doc, tmp_path):
 def test_copy_reasons(site, doc):
     from pathlib import Path
     assert "하나 이상 고르세요" in ask(site, "masked_copy", doc=doc, mask=dict.fromkeys(SAFE, False))["error"]
-    with site.api._read_lock:
-        assert "읽는 중" in ask(site, "masked_copy", doc=doc, mask=SAFE)["error"]
+    site.api.queue.append(object())         # 누군가 읽는 중
+    assert "읽는 중" in ask(site, "masked_copy", doc=doc, mask=SAFE)["error"]
+    site.api.queue.clear()
     Path(doc["files"][0]).unlink()
     assert "원본 파일이 없어" in ask(site, "masked_copy", doc=doc, mask=SAFE)["error"]
 
@@ -132,7 +133,7 @@ def test_copy_name_never_carries_a_number(site, doc, source, want):
 def test_copy_blocks_reading_while_it_runs(site, doc, monkeypatch):
     held = threading.Event()
     real = rp.read_pages
-    monkeypatch.setattr(rp, "read_pages", lambda *a, **k: (held.set() if site.api._read_lock.locked() else None, real(*a, **k))[1])
+    monkeypatch.setattr(rp, "read_pages", lambda *a, **k: (held.set() if site.api._ocr_busy else None, real(*a, **k))[1])
     import bridgedocs as bd
     monkeypatch.setattr(bd, "read_pages", rp.read_pages)
     assert "ok" in ask(site, "masked_copy", doc=doc, mask=SAFE) and held.is_set()

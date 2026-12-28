@@ -173,7 +173,7 @@ def main():
     profile = Path(os.environ.get("LOCALAPPDATA", ROOT)) / "BridgeDocs" / "edge-profile"
     subprocess.run([browser, f"--app={url}", f"--user-data-dir={profile}",
                     "--no-first-run", "--start-maximized", *PRIVATE_FLAGS])
-    api.cancel_all()      # 창을 닫으면 읽던 작업을 멈춘다
+    api._stop_everyone()      # 창을 닫으면 읽던 작업을 멈춘다
     server.shutdown()
     from web_api import UPLOADS
     shutil.rmtree(UPLOADS, ignore_errors=True)      # 올린 원본을 남기지 않는다(강제로 꺼지면 다음에 켤 때 지운다)
