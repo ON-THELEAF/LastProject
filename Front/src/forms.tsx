@@ -14,8 +14,8 @@ import { Status } from "./ui";
 
 type Form = { name: string; fields: number; boxed: number; trial_left: number };
 
-// 문서 관리의 읽기 양식: 등록한 양식 목록과 등록·삭제. 고치기는 없다(지우고 다시 등록)
-export function FormList({ onRegister }: { onRegister: () => void }) {
+// 문서 관리의 읽기 양식: 등록한 양식 목록과 등록·삭제(관리자만). 고치기는 없다(지우고 다시 등록)
+export function FormList({ admin, onRegister }: { admin: boolean; onRegister: () => void }) {
   const [forms, setForms] = useState<Form[] | null>(null);
   const [error, setError] = useState("");
   const [target, setTarget] = useState(""); // 지울 양식
@@ -37,12 +37,12 @@ export function FormList({ onRegister }: { onRegister: () => void }) {
           <HStack hAlign="between" vAlign="center">
             <VStack gap={1}>
               <Heading level={2}>읽기 양식 {forms ? `${forms.length}개` : ""}</Heading>
-              <Text color="secondary">칸 자리를 등록해 두면 같은 서식의 문서를 그 자리에서 읽어요. 고치려면 지우고 다시 등록하세요.</Text>
+              <Text color="secondary">칸 자리를 등록해 두면 같은 서식의 문서를 그 자리에서 읽어요.{admin && " 고치려면 지우고 다시 등록하세요."}</Text>
             </VStack>
-            <Button label="양식 등록" variant="primary" onClick={onRegister} />
+            {admin && <Button label="양식 등록" variant="primary" onClick={onRegister} />}
           </HStack>
           {error && <Banner status="error" title={error} />}
-          {forms && !forms.length && <EmptyState title="등록한 양식이 없어요" description="빈 서식 파일을 넣어 첫 양식을 등록하세요." />}
+          {forms && !forms.length && <EmptyState title="등록한 양식이 없어요" description={admin ? "빈 서식 파일을 넣어 첫 양식을 등록하세요." : undefined} />}
           <List hasDividers>
             {forms?.map((f) => (
               <ListItem
@@ -52,16 +52,18 @@ export function FormList({ onRegister }: { onRegister: () => void }) {
                 endContent={
                   <HStack gap={2} vAlign="center">
                     {f.trial_left > 0 && <Status variant="warning" label={`시험 기간 ${f.trial_left}건 남음`} />}
-                    <Button
-                      label={`${f.name} 삭제`}
-                      size="sm"
-                      onClick={() => {
-                        setTarget(f.name);
-                        setOpen(true);
-                      }}
-                    >
-                      삭제
-                    </Button>
+                    {admin && (
+                      <Button
+                        label={`${f.name} 삭제`}
+                        size="sm"
+                        onClick={() => {
+                          setTarget(f.name);
+                          setOpen(true);
+                        }}
+                      >
+                        삭제
+                      </Button>
+                    )}
                   </HStack>
                 }
               />

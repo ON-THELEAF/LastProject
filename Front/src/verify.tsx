@@ -254,7 +254,7 @@ function FormBar({ doc, onChange }: { doc: Doc; onChange: (form: string) => void
   );
 }
 
-export function Verify({ go, store, registered, onRegister }: { go: Go; store: ReaderStore; registered: string[]; onRegister: (doc: Doc) => void }) {
+export function Verify({ go, store, admin, registered, onRegister }: { go: Go; store: ReaderStore; admin: boolean; registered: string[]; onRegister: (doc: Doc) => void }) {
   const { docs, left } = store;
   const start = Math.max(0, docs.findIndex((d) => reviewCount(d) > 0));
   const [current, setCurrent] = useState(start);
@@ -330,7 +330,8 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
               <Button label="내보내기" variant={left ? "secondary" : "primary"} onClick={() => go("export")} />
             </HStack>
             {!left && <Banner status="success" title="확인할 칸이 모두 끝났어요" description="내보내기를 눌러 엑셀로 저장하세요." />}
-            {canRegister(doc) && (
+            {canRegister(doc) && !admin && <Banner status="info" title="이 서식을 자주 읽는다면 관리자에게 양식 등록을 부탁하세요" />}
+            {canRegister(doc) && admin && (
               <Banner
                 status="info"
                 title={
@@ -363,7 +364,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
               <ListItem
                 key={d.json_path}
                 label={d.source.join(", ")}
-                description={reviewCount(d) ? `확인 필요 ${reviewCount(d)}칸` : canRegister(d) ? "확인 완료 · 양식 등록 가능" : "확인 완료"}
+                description={reviewCount(d) ? `확인 필요 ${reviewCount(d)}칸` : admin && canRegister(d) ? "확인 완료 · 양식 등록 가능" : "확인 완료"}
                 isSelected={i === current}
                 onClick={() => open(i)}
               />

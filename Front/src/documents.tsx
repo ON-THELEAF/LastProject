@@ -47,7 +47,7 @@ function useZoom() {
   return { canvas, zoom, scale: paperScale(fit, zoom), zoomTo };
 }
 
-export function DocumentManager({ templates, refresh }: { templates: Template[]; refresh: () => Promise<Template[]> }) {
+export function DocumentManager({ admin, templates, refresh }: { admin: boolean; templates: Template[]; refresh: () => Promise<Template[]> }) {
   const [selectedId, setSelectedId] = useState("");
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -72,7 +72,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
 
   const handleDrop = (event: DragEvent) => {
     event.preventDefault();
-    addFiles(Array.from(event.dataTransfer.files));
+    if (admin) addFiles(Array.from(event.dataTransfer.files));
   };
 
   const deleteTemplate = async () => {
@@ -97,10 +97,12 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
                 <Heading level={2}>워드 양식</Heading>
                 <Text color="secondary">워드 양식(.docx)을 모아 두는 곳이에요. 문서 만들기는 준비 중이에요.</Text>
               </VStack>
-              <HStack gap={2}>
-                <Button label="선택 양식 삭제" onClick={() => (current ? setDeleting(true) : report("지울 양식을 고르세요"))} />
-                <Button label="문서 양식 추가" variant="primary" onClick={() => setAdding(true)} />
-              </HStack>
+              {admin && (
+                <HStack gap={2}>
+                  <Button label="선택 양식 삭제" onClick={() => (current ? setDeleting(true) : report("지울 양식을 고르세요"))} />
+                  <Button label="문서 양식 추가" variant="primary" onClick={() => setAdding(true)} />
+                </HStack>
+              )}
             </HStack>
           </LayoutHeader>
         }
@@ -135,7 +137,7 @@ export function DocumentManager({ templates, refresh }: { templates: Template[];
                 <LayoutContent padding={0} isScrollable={false}>
                   <div className="paper-view" ref={canvas}>
                     <div className="paper" style={{ zoom: scale }}>
-                      {!current && <p>[문서 양식 추가]로 워드 양식(.docx)을 넣어 주세요.</p>}
+                      {!current && <p>{admin ? "[문서 양식 추가]로 워드 양식(.docx)을 넣어 주세요." : "양식이 없어요"}</p>}
                       {current && !current.ok && <p>이 워드 파일을 읽을 수 없어요.</p>}
                       {current?.paragraphs.map((text, i) => <Paragraph key={i} text={text} />)}
                     </div>

@@ -155,7 +155,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
       {screen === "home" && <Home go={go} route={route} />}
       {screen === "reader" && <Reader go={go} store={store} blocked={server && !server.models_ok ? server.message : ""} />}
       {screen === "pick" && <Pick go={go} store={store} />}
-      {screen === "verify" && <Verify go={go} store={store} registered={registered} onRegister={register} />}
+      {screen === "verify" && <Verify go={go} store={store} admin={user.role === "admin"} registered={registered} onRegister={register} />}
       {screen === "export" && <ExportPage go={go} store={store} />}
       {screen === "documents" && (
         <Layout
@@ -169,7 +169,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
           }
           content={
             <LayoutContent padding={0}>
-              {shelf === "forms" ? <FormList onRegister={() => register()} /> : <DocumentManager templates={templates} refresh={refreshTemplates} />}
+              {shelf === "forms" ? <FormList admin={user.role === "admin"} onRegister={() => register()} /> : <DocumentManager admin={user.role === "admin"} templates={templates} refresh={refreshTemplates} />}
             </LayoutContent>
           }
         />
