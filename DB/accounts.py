@@ -319,6 +319,12 @@ def session(token, now=time.time):
     return Account(*row) if row else None
 
 
+def has_session(account_id, now=time.time):
+    """이 계정으로 로그인해 있는 창이 하나라도 있는지."""
+    with connect() as db:
+        return db.execute("SELECT 1 FROM sessions WHERE account_id = ? AND expires_at > ?", (account_id, now())).fetchone() is not None
+
+
 def logout(token):
     with connect(write=True) as db:
         db.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))

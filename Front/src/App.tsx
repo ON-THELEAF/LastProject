@@ -4,14 +4,18 @@ import { AppShell } from "@astryxdesign/core/AppShell";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Text } from "@astryxdesign/core/Text";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
+import { VStack } from "@astryxdesign/core/VStack";
 import { call, DATA_EXT, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
 import { ExportPage } from "./export";
 import { FormList } from "./forms";
 import { Home } from "./home";
+import type { User } from "./login";
 import { Pick } from "./pick";
 import { Reader } from "./read";
 import { Register } from "./register";
@@ -28,7 +32,7 @@ const MENU: [Screen, string][] = [
 ];
 type ServerStatus = { models_ok: boolean; message: string };
 
-export default function App() {
+export default function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [screen, setScreen] = useState<Screen>("home");
   const [templates, setTemplates] = useState<Template[]>([]);
   const [server, setServer] = useState<ServerStatus | null>(null); // null = 연결 안 됨
@@ -87,6 +91,22 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", ask);
   }, []);
 
+  const [asking, setAsking] = useState(false); // 로그아웃하면 화면의 문서가 사라진다고 묻는 중
+  const [loggingOut, setLoggingOut] = useState(false);
+  const logout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await store.saved(); // 방금 누른 판정이 저장되기 전에 세션이 끝나지 않게
+      await call("logout");
+      onLogout();
+    } catch (err) {
+      setLoggingOut(false);
+      setAsking(false);
+      report(err);
+    }
+  };
+
   const [source, setSource] = useState<Doc>(); // 등록할 문서(없으면 빈 서식 파일)
   const [registered, setRegistered] = useState<string[]>([]); // 양식으로 등록한 문서(json_path)
   const [shelf, setShelf] = useState("forms");
@@ -110,7 +130,13 @@ export default function App() {
             />
           ))}
           endContent={
-            <Status variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />
+            <HStack gap={3} vAlign="center">
+              <VStack maxWidth={200}>
+                <Text maxLines={1}>{`${user.name} (${user.role === "admin" ? "관리자" : "직원"})`}</Text>
+              </VStack>
+              <Button label="로그아웃" size="sm" isLoading={loggingOut} onClick={() => (dirty.current || hasWork.current ? setAsking(true) : logout())} />
+              <Status variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />
+            </HStack>
           }
         />
       }
@@ -161,6 +187,16 @@ export default function App() {
           show(leaving!);
           setLeaving(null);
         }}
+      />
+      <AlertDialog
+        isOpen={asking}
+        onOpenChange={setAsking}
+        title="로그아웃할까요?"
+        description="화면의 문서와 등록하던 양식이 사라지고 다시 열 수 없어요. 읽는 중인 문서는 멈춰요. 엑셀로 저장하지 않은 문서가 있으면 먼저 저장하세요."
+        actionLabel="로그아웃"
+        cancelLabel="취소"
+        isActionLoading={loggingOut}
+        onAction={logout}
       />
       {screen === "builder" && (
         <EmptyState

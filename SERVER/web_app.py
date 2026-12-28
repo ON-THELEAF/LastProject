@@ -2,6 +2,7 @@
 
 화면의 버튼은 /api/<이름>(web_api.Api의 메서드 중 access.ACCESS에 있는 것)을 부른다. 다른 사이트가 이 서버를 부르지 못하게
 Host가 127.0.0.1인지와 화면만 붙이는 X-BD 머리글을 확인한다(머리글이 붙은 다른 출처 요청은 브라우저가 막음).
+누가 불렀는지는 로그인하면 주는 쿠키로 요청마다 확인한다(DB/accounts.py).
 """
 import functools
 import http.server
@@ -19,10 +20,12 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]   # 프로젝트 맨 위
 DIST = ROOT / "Front" / "dist"
 sys.path[:0] = [str(ROOT), str(ROOT / "SERVER"), str(ROOT / "Fuc")]   # DB·Fuc 폴더, 서버 파일, 엔진(import bridgedocs)
-from access import ACCESS, LOCAL, Caller, caller  # noqa: E402
+from access import ACCESS, Caller, caller  # noqa: E402
+from DB import accounts  # noqa: E402
 
 MAX_UPLOAD = 50 * 2**20      # 시험 문서 중 가장 큰 PDF 13.6MB, 휴대폰 사진 12.7MB
 MAX_JSON = 20 * 2**20      # 화면(api.ts)도 같은 값. 가장 큰 export_file은 쪽 글자 위치를 빼고 보낸다: 합성 200건이 최대 4.8MB(100쪽 빽빽), 빼지 않으면 10쪽×200건 26MB
+MAX_OPEN = 4 * 2**10      # 로그인하지 않은 사람도 보낼 수 있는 기능
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EDGE_PATHS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -46,6 +49,7 @@ def find_browser():
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".woff2": "font/woff2"}      # 기본값은 octet-stream
     api = None      # web_api.Api (start_server가 넣음). None이면 화면 파일만 준다
+    new_cookie = None      # 이번 답에 붙일 쿠키(연결 하나에 요청 하나라 다음 요청에 남지 않는다)
     timeout = 60    # 보내다 멈춘 연결을 끊는다. 소켓 읽기·쓰기에만 걸려 오래 걸리는 처리는 끊지 않는다
 
     def log_message(self, *args):
@@ -64,6 +68,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Type", XLSX if is_file else "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")       # 개인정보가 브라우저 캐시에 남지 않게
         self.send_header("Content-Length", str(len(data)))
+        if self.new_cookie:
+            self.send_header("Set-Cookie", f"{self.new_cookie}; HttpOnly; SameSite=Strict; Path=/")
         self.end_headers()
         self.wfile.write(data)
 
@@ -76,7 +82,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _limit(self, name: str) -> int:
         """이 기능이 받는 몸통의 한도. 받을 때와 거절해 버릴 때 모두 이것을 쓴다."""
-        return MAX_UPLOAD if name == "upload" else MAX_JSON
+        return MAX_UPLOAD if name == "upload" else MAX_OPEN if ACCESS.get(name) == "open" else MAX_JSON
 
     def _read(self, size: int) -> bytes | None:
         """몸통을 size만큼. 덜 오고 끝나거나 상대가 연결을 끊었으면 None(처리하지도 답하지도 않는다)."""
@@ -92,9 +98,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if size is None:
             missing = self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length") is None
             self._refuse({"error": "요청 크기를 알 수 없거나 잘못됐어요"}, 411 if missing else 400)
-        elif size > self._limit(name):
-            self._refuse({"error": "파일이 너무 커요(50MB까지 넣을 수 있어요)" if name == "upload"
-                          else f"한 번에 보내는 내용이 너무 커요({MAX_JSON >> 20}MB까지) — 문서를 나눠서 해 주세요"}, 413)
+        elif size > (limit := self._limit(name)):
+            self._refuse({"error": f"파일이 너무 커요({limit >> 20}MB까지 넣을 수 있어요)" if name == "upload"
+                          else f"보내는 내용이 너무 커요({limit >> 10}KB까지)" if limit < 2**20
+                          else f"한 번에 보내는 내용이 너무 커요({limit >> 20}MB까지) — 문서를 나눠서 해 주세요"}, 413)
         else:
             return size
 
@@ -116,18 +123,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         name = self.path[5:].split("?")[0]
         if name not in ACCESS:
             return self._refuse({"error": f"없는 기능 — {name}"}, 404)
+        account = None
+        if ACCESS[name] != "open":
+            try:
+                account = accounts.session(self._token())
+            except Exception:      # 계정을 확인하지 못하면 열어 주지 않는다
+                traceback.print_exc()
+                return self._refuse({"error": "계정 파일을 읽지 못했어요 — 잠시 뒤 다시 해 보세요"}, 500)
+            if not account:
+                return self._refuse({"error": "로그인이 필요해요", "login": True}, 401)
+            if ACCESS[name] == "admin" and account.role != "admin":
+                return self._refuse({"error": "관리자만 할 수 있어요"}, 403)
         size = self._length(name)
         if size is None:
             return
+        if not account:
+            return self._run(name, size)
         window = self.headers.get("X-BD-Window", "")
-        token = caller.set(Caller(LOCAL, window if re.fullmatch(r"[A-Za-z0-9]{1,40}", window) else ""))
+        token = caller.set(Caller(account, window if re.fullmatch(r"[A-Za-z0-9]{1,40}", window) else ""))
         try:
             self._run(name, size)
         finally:
             caller.reset(token)
 
     def _run(self, name: str, size: int) -> None:
-        """부른 사람이 정해진 뒤: 몸통을 읽고 실행해 답한다."""
+        """부른 사람이 정해진 뒤(로그인 전에 부르는 기능은 없이): 몸통을 읽고 실행해 답한다."""
         body = self._read(size)
         if body is None:
             return
@@ -135,13 +155,54 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if name == "upload":
                 result = self.api.save_upload(self.headers.get("X-Batch", ""), unquote(self.headers.get("X-Name", "")), body)
             else:
-                result = getattr(self.api, name)(**(json.loads(body or b"{}")))
+                run = getattr(self, f"on_{name}", None) or getattr(self.api, name)
+                result = run(**(json.loads(body or b"{}")))
         except ValueError as err:          # 엔진의 약속: 화면에 그대로 보여 줄 한국어 문구
             return self._reply({"error": str(err)})
         except Exception as err:
             traceback.print_exc()
             return self._reply({"error": f"처리 중 오류: {err}"})
         self._reply(result if isinstance(result, bytes) else {"ok": result})
+
+    # ── 로그인: 쿠키와 요청 주소가 필요해 Api가 아니라 여기서 한다 ──
+    def _token(self) -> str:
+        found = re.search(r"(?:^|;\s*)bd_session=([\w-]+)", self.headers.get("Cookie", ""), re.ASCII)
+        return found[1] if found else ""
+
+    def _is_this_pc(self) -> bool:
+        return self.client_address[0] == "127.0.0.1"
+
+    def _who(self, token: str) -> dict:
+        """first: 계정이 하나도 없어 첫 관리자를 만들 차례인지. 프로그램이 켜진 PC에만 알린다."""
+        account = accounts.session(token)
+        return {"user": account and {"login_id": account.login_id, "name": account.name, "role": account.role},
+                "first": not account and self._is_this_pc() and not accounts.has_accounts()}
+
+    def on_session(self) -> dict:
+        return self._who(self._token())
+
+    def on_login(self, login_id: str, password: str) -> dict:
+        token = accounts.login(login_id, password)
+        self._end_session()      # 브라우저가 버릴 쿠키의 세션이 8시간 남지 않게
+        self.new_cookie = f"bd_session={token}"
+        return self._who(token)
+
+    def on_first_admin(self, login_id: str, name: str, password: str) -> dict:
+        if not self._is_this_pc():
+            raise ValueError("첫 관리자는 프로그램이 켜진 PC에서만 만들 수 있어요")
+        accounts.add_account(login_id, name, "admin", password, first=True)
+        return self.on_login(login_id, password)
+
+    def on_logout(self) -> None:
+        self._end_session()
+        self.api.cancel_all()
+        self.new_cookie = "bd_session=; Max-Age=0"
+
+    def _end_session(self) -> None:
+        account = accounts.session(self._token())
+        accounts.logout(self._token())
+        if account:
+            self.api.forget_uploads(account.id)
 
 
 def start_server(api=None):
@@ -167,6 +228,10 @@ def main():
     if not browser:
         sys.exit("Edge나 Chrome을 찾지 못했습니다.")
     api = make_api()
+    try:
+        accounts.prepare()      # make_api 뒤에: 계정 파일의 자리(BD_CUSTOM)를 거기서 정한다
+    except ValueError as err:
+        sys.exit(str(err))
     server = start_server(api)
     url = f"http://127.0.0.1:{server.server_port}/index.html"
     # 따로 쓰는 프로필이라야 창을 닫을 때까지 기다린다(이미 열린 Edge에 붙지 않음)

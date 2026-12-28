@@ -16,9 +16,11 @@ assert not offline.missing_models(_BASE / "models"), "models\\ 에 모델이 없
 offline.setup_offline(_BASE)
 
 import bridgedocs as bd  # noqa: E402,F401
-from access import LOCAL, Caller, caller  # noqa: E402
+from access import Caller, caller  # noqa: E402
+from DB.accounts import Account  # noqa: E402
 
 FONT = "C:/Windows/Fonts/malgun.ttf"
+ME = Account(1, "admin", "김관리", "admin")      # 시험을 하는 사람. HTTP 시험의 site가 만드는 첫 계정과 같다
 
 
 def make_pdf(lines, path):
@@ -41,9 +43,10 @@ def make_docx(lines, path):
 
 
 @pytest.fixture(autouse=True)
-def _test_caller():
+def _test_caller(tmp_path, monkeypatch):
     """Api를 직접 부르는 시험에도 부른 사람이 있게. HTTP로 부를 때와 같은 계정이라 올린 파일과 결과가 이어진다."""
-    token = caller.set(Caller(LOCAL, ""))
+    monkeypatch.setenv("BD_CUSTOM", str(tmp_path / "양식.json"))      # 시험이 이 PC의 진짜 계정·양식 파일을 만들거나 고치지 않게
+    token = caller.set(Caller(ME, ""))
     yield
     caller.reset(token)
 

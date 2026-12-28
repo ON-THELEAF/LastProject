@@ -3,13 +3,22 @@ import pytest
 
 import web_api
 import web_app
-from access import ACCESS, LOCAL, Caller, caller
+from access import ACCESS, Caller, caller
+from conftest import ME
 from test_browser_save import site  # noqa: F401
 
 
 def test_every_public_function_has_a_level():
     public = {n for n, f in vars(web_api.Api).items() if not n.startswith("_") and callable(f)}
-    assert public - {"save_upload", "forget_uploads"} | {"upload"} == set(ACCESS)      # forget_uploads는 서버만 부른다
+    ours = {"upload", "session", "login", "first_admin", "logout"}      # 쿠키나 머리글이 필요해 web_app이 처리한다
+    assert public - {"save_upload", "forget_uploads"} | ours == set(ACCESS)      # forget_uploads는 서버만 부른다
+
+
+def test_who_can_call_what():
+    """관리자 기능이 직원 줄로 잘못 옮겨지거나 로그인 없이 열리는 것이 생기지 않게 이름을 그대로 적는다."""
+    assert {n for n, who in ACCESS.items() if who == "admin"} == {
+        "blank_form", "propose_form", "form_texts", "register_form", "delete_form", "add_template", "remove_template"}
+    assert {n for n, who in ACCESS.items() if who == "open"} == {"session", "login", "first_admin"}
 
 
 @pytest.mark.parametrize("name", ["undo", "save_upload", "forget_uploads"])
@@ -34,4 +43,4 @@ def test_caller_is_set_for_the_request_only(site, monkeypatch, header, window):
         if len(after) == 2:
             break
         web_app.threading.Event().wait(0.02)
-    assert seen == [Caller(LOCAL, window)] and after == [None, None]
+    assert seen == [Caller(ME, window)] and after == [None, None]

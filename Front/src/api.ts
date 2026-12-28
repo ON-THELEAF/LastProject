@@ -48,7 +48,10 @@ export type MakeDoc = { name: string; values: Record<string, string>; notes?: un
 export type Uploaded = { name: string; path: string };
 
 // 화면을 열 때(새로 고침 포함) 한 번 정한다. 서버가 읽기 소식과 취소를 이 번호로 나눈다
-const WINDOW = crypto.randomUUID().replaceAll("-", "");
+const newWindow = () => crypto.randomUUID().replaceAll("-", "");
+let WINDOW = newWindow();
+// 로그아웃한 뒤: 다시 로그인한 화면이 앞 화면이 받지 않은 읽기 소식을 받지 않게 새 번호를 쓴다
+export const renewWindow = () => void (WINDOW = newWindow());
 
 const post = (name: string, headers: Record<string, string>, body: BodyInit, keepalive = false) =>
   fetch(`/api/${name}`, { method: "POST", headers: { "X-BD": "1", "X-BD-Window": WINDOW, ...headers }, body, keepalive }).catch(() => {

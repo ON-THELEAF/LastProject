@@ -17,7 +17,7 @@ def raw(site, name, length, body=b"", **headers):
     """머리글을 직접 적어 보낸다(몸통 없이도). -> (응답 번호, JSON)."""
     c = http.client.HTTPConnection("127.0.0.1", site.port, timeout=10)
     c.putrequest("POST", f"/api/{name}")
-    for k, v in {"X-BD": "1", "Content-Length": length, **headers}.items():
+    for k, v in {"X-BD": "1", "Cookie": site.cookie, "Content-Length": length, **headers}.items():
         if v is not None:
             c.putheader(k, str(v))
     c.endheaders(body or None)
@@ -67,6 +67,14 @@ def test_chunked_request_is_411(site, length):
     assert status == 411 and body["error"]
 
 
+@pytest.mark.parametrize("name", ["session", "login", "first_admin"])
+def test_functions_without_login_take_only_4kb(site, name):
+    status, body = raw(site, name, 4097)
+    assert status == 413 and "4KB" in body["error"] and "문서" not in body["error"]
+    assert raw(site, name, 4096, b"{}".ljust(4096))[0] == 200
+    assert "20MB" in raw(site, "status", MAX_JSON + 1)[1]["error"]
+
+
 def test_json_limit_is_20mb():
     assert MAX_JSON == 20 * 2**20
 
@@ -79,9 +87,9 @@ def test_the_limit_for_a_name_also_bounds_the_draining(site, monkeypatch):
 
 
 # ── 덜 온 몸통·끊긴 연결 ──
-def head(name, length, **headers):
+def head(site, name, length, **headers):
     lines = [f"POST /api/{name} HTTP/1.1", "Host: 127.0.0.1", f"Content-Length: {length}",
-             *(f"{k}: {v}" for k, v in {"X-BD": "1", **headers}.items())]
+             *(f"{k}: {v}" for k, v in {"X-BD": "1", "Cookie": site.cookie, **headers}.items())]
     return "\r\n".join(lines).encode() + b"\r\n\r\n"
 
 
@@ -91,7 +99,7 @@ def test_short_body_is_not_processed(site, monkeypatch, name):
     monkeypatch.setattr(site.api, "save_upload", lambda *a: called.append(a), raising=False)
     monkeypatch.setattr(site.api, "status", lambda: called.append(name), raising=False)
     with socket.create_connection(("127.0.0.1", site.port), timeout=10) as s:
-        s.sendall(head(name, 1000) + b"{}".ljust(500))
+        s.sendall(head(site, name, 1000) + b"{}".ljust(500))
         s.shutdown(socket.SHUT_WR)
         assert s.recv(100) == b""
     assert not called
@@ -100,7 +108,7 @@ def test_short_body_is_not_processed(site, monkeypatch, name):
 @pytest.mark.parametrize("name", ["upload", "nope"])      # 몸통 읽기, 버리기
 def test_reset_while_reading_the_body_ends_quietly(site, capfd, name):
     s = socket.create_connection(("127.0.0.1", site.port), timeout=10)
-    s.sendall(head(name, 100_000) + b"x" * 100)
+    s.sendall(head(site, name, 100_000) + b"x" * 100)
     time.sleep(0.3)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH" if os.name == "nt" else "ii", 1, 0))
     s.close()      # RST
@@ -129,7 +137,7 @@ def test_work_longer_than_the_timeout_still_replies(site, monkeypatch):
 def test_slow_but_steady_upload_is_not_cut(site, monkeypatch):
     monkeypatch.setattr(web_app.Handler, "timeout", 0.5)
     with socket.create_connection(("127.0.0.1", site.port), timeout=10) as s:
-        s.sendall(b"POST /api/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nX-BD: 1\r\nX-Name: a.pdf\r\nContent-Length: 1000\r\n\r\n")
+        s.sendall(b"POST /api/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nX-BD: 1\r\nX-Name: a.pdf\r\nContent-Length: 1000\r\nCookie: " + site.cookie.encode() + b"\r\n\r\n")
         for _ in range(10):       # 모두 1.5초: 제한 시간보다 길지만 계속 온다
             time.sleep(0.15)
             s.sendall(b"x" * 100)
@@ -141,11 +149,11 @@ def test_slow_but_steady_upload_is_not_cut(site, monkeypatch):
 @pytest.mark.parametrize("sent", [
     b"",                                                                                  # 연결만 해 둠
     b"POST /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\n",                                  # 머리글에서 멈춤
-    b"POST /api/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nX-BD: 1\r\nContent-Length: 9\r\n\r\nxx",   # 몸통에서 멈춤
+    b"POST /api/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nX-BD: 1\r\nCookie: @\r\nContent-Length: 9\r\n\r\nxx",   # 몸통에서 멈춤
     b"POST /api/nope HTTP/1.1\r\nHost: 127.0.0.1\r\nX-BD: 1\r\nContent-Length: 9\r\n\r\nxx"])    # 버리다가 멈춤
 def test_stalled_connection_is_cut_quietly(site, monkeypatch, capfd, sent):
     monkeypatch.setattr(web_app.Handler, "timeout", 0.3)
     with socket.create_connection(("127.0.0.1", site.port), timeout=10) as s:
-        s.sendall(sent)
+        s.sendall(sent.replace(b"@", site.cookie.encode()))
         assert s.recv(100) == b""      # 서버가 끊었다(10초 안에 안 끊으면 TimeoutError)
     assert capfd.readouterr().err == ""

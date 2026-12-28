@@ -10,10 +10,11 @@ import pytest
 
 import web_api
 import web_app
-from DB import storage
+from DB import accounts, storage
 from service import DesktopService
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+PASSWORD = "가짜비밀번호1234"
 
 
 def field(label, value, status="auto"):
@@ -32,18 +33,22 @@ def site(tmp_path, monkeypatch):
     svc = DesktopService.__new__(DesktopService)
     monkeypatch.setattr(svc, "default_out_dir", lambda: out, raising=False)
     api = web_api.Api(svc)
+    accounts.prepare()
+    monkeypatch.setitem(accounts.SCRYPT, "n", 2)      # 비밀번호 계산만 빠르게. 로그인은 진짜로 한다
+    accounts.add_account("admin", "김관리", "admin", PASSWORD, first=True)
+    cookie = f"bd_session={accounts.login('admin', PASSWORD)}"
     monkeypatch.setattr(web_app.Handler, "api", api)
     server = web_app.http.server.ThreadingHTTPServer(("127.0.0.1", 0), web_app.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def send(name, body=None, method="POST", **headers):
         c = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
-        c.request(method, f"/api/{name}", json.dumps(body or {}), {"X-BD": "1", **headers})
+        c.request(method, f"/api/{name}", json.dumps(body or {}), {"X-BD": "1", "Cookie": cookie, **headers})
         r = c.getresponse()
         data = r.read()
         c.close()
         return r, data
-    send.api, send.out, send.root = api, out, tmp_path
+    send.api, send.out, send.root, send.cookie = api, out, tmp_path, cookie
     send.port = server.server_port
     yield send
     server.shutdown()

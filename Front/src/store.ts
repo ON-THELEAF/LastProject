@@ -240,6 +240,7 @@ export function useReaderStore() {
     cancel: () => call("cancel_all").catch(report),
     cancelOne: (path: string) => call("cancel_current", { path }).catch(report),
     loadImages,
+    saved: () => saving.current, // 맡긴 저장이 모두 끝나면
     setField,
     setDoc: (doc: Doc) => change(doc.json_path, () => doc),
     pick,

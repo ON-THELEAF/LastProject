@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import web_api
+from DB import accounts
 from DB.accounts import Account
 from test_split_reading import EUL, GAP, api, as_, read, until  # noqa: F401
 
@@ -106,7 +107,9 @@ def test_owner_is_written_before_the_screen_hears(api):  # noqa: F811
 
 
 def test_forget_uploads_removes_only_that_account(site):
+    accounts.prepare()
     site.api.forget_uploads(1)
     site.api.forget_uploads(99)       # 올린 적 없는 계정
-    assert not (web_api.UPLOADS / "1").exists() and Path(site.eul["files"][0]).exists()
+    until(lambda: not list((web_api.UPLOADS / "1").iterdir()))
+    assert Path(site.eul["files"][0]).exists()
     assert Path(site.gap["json_path"]).exists()

@@ -6,6 +6,7 @@
 """
 import base64
 import html
+import logging
 import os
 import re
 import secrets
@@ -24,9 +25,12 @@ from PySide6.QtCore import Qt
 
 from Fuc.redact.redact import check_mask, copy_name
 from Fuc.view.view import image_payload
+from DB import accounts
 from access import caller
 
-UPLOADS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BridgeDocs" / "uploads"
+log = logging.getLogger(__name__)
+# resolve: LOCALAPPDATA가 링크로 옮겨진 PC에서 엔진이 돌려주는 실제 경로와 글자가 같게
+UPLOADS = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BridgeDocs" / "uploads").resolve()
 INBOX_KEEP_SECONDS = 24 * 60 * 60
 
 
@@ -92,8 +96,27 @@ class Api:
         return str(target)
 
     def forget_uploads(self, account_id: int) -> None:
-        """이 계정이 올린 원본을 지운다. 서버만 부른다(화면이 부르는 표에 없음)."""
-        shutil.rmtree(UPLOADS / str(account_id), ignore_errors=True)
+        """이 계정으로 로그인한 창이 하나도 없으면 읽기를 모두 취소하고 올린 원본과 소식을 지운다. 서버만 부른다(화면이 부르는 표에 없음).
+        읽기가 멈춘 뒤에 지우며 기다리지 않고 돌아온다."""
+        # 지울 것을 먼저 적고 세션을 본다: 그사이나 그 뒤에 다시 로그인해 올린 파일과 맡긴 읽기는 건드리지 않는다
+        folders = list((UPLOADS / str(account_id)).glob("*"))
+        with self._turn:
+            jobs = [j for j in self.queue if j.owner[0] == account_id]
+            boxes = [b for k, b in self.inbox.items() if k[0] == account_id]
+        if accounts.has_session(account_id):
+            return
+
+        def run() -> None:
+            with self._turn:
+                self._cancel(jobs)
+                self._turn.wait_for(lambda: not any(j in self.queue for j in jobs))
+                busy = {j.owner for j in self.queue}
+                self.inbox = {k: b for k, b in self.inbox.items() if k in busy or not any(b is x for x in boxes)}
+            for f in folders:
+                shutil.rmtree(f, ignore_errors=True)
+            if left := sum(f.exists() for f in folders):      # 이름에 사람 이름이 있을 수 있어 수만 적는다
+                log.warning("계정 %s이 올린 파일 폴더 %d개를 지우지 못했어요. 프로그램을 끝낼 때 다시 지워요", account_id, left)
+        threading.Thread(target=run, daemon=True).start()
 
     # ── 상태 ──
     def status(self) -> dict:
@@ -281,7 +304,7 @@ class Api:
         self._uploaded(doc["files"])        # 남의 원본 경로가 내 결과에 적혀 남지 않게
         self.svc.save_doc(doc)
 
-    # ── 양식 등록(FEAT-038·SPEC-020). shortcut: 지금은 누구나 등록할 수 있다, 로그인(FEAT-034)이 들어가면 관리자만 ──
+    # ── 양식 등록(FEAT-038·SPEC-020). 등록·삭제는 관리자만(access.ACCESS) ──
     @staticmethod
     def _uploaded(files: list[str]) -> list[Path]:
         """화면이 보낸 경로 중 이 직원이 올린 파일만 연다(이 PC의 다른 파일이나 남의 파일을 열거나 지우지 못하게)."""

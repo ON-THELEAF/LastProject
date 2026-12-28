@@ -1,0 +1,202 @@
+"""로그인(FEAT-035)을 HTTP로 확인한다. 비밀번호와 이름은 모두 가짜."""
+import json
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import web_api
+import web_app
+from access import ACCESS
+from DB import accounts, storage
+from test_browser_save import PASSWORD, site  # noqa: F401
+from test_split_reading import api, read, until  # noqa: F401
+
+STAFF_PASSWORD = "가짜직원비밀번호1"
+
+
+def ask(site, name, cookie=None, /, **body):
+    r, data = site(name, body, **({} if cookie is None else {"Cookie": cookie}))
+    return r, json.loads(data)
+
+
+def token_of(r):
+    return r.getheader("Set-Cookie").split(";")[0]
+
+
+@pytest.fixture
+def staff(site):  # noqa: F811
+    accounts.add_account("staff", "이직원", "staff", STAFF_PASSWORD)
+    return token_of(ask(site, "login", "", login_id="staff", password=STAFF_PASSWORD)[0])
+
+
+@pytest.fixture
+def empty(site):  # noqa: F811
+    """계정이 하나도 없는 새 폴더."""
+    accounts.db_path().unlink()
+    accounts.prepare()
+    return site
+
+
+def test_every_function_needs_login(site):  # noqa: F811
+    names = [n for n, who in ACCESS.items() if who != "open"]
+    assert len(names) > 20
+    for name in names:
+        for cookie in ("", "bd_session=", "bd_session=" + "a" * 43, "x=1"):
+            r, body = ask(site, name, cookie)
+            assert (r.status, body) == (401, {"error": "로그인이 필요해요", "login": True}), name
+
+
+def test_expired_session_needs_login(site):  # noqa: F811
+    with accounts.connect(write=True) as db:
+        db.execute("UPDATE sessions SET expires_at = 1")
+    assert ask(site, "form_names")[0].status == 401 and ask(site, "session")[1]["ok"] == {"user": None, "first": False}
+
+
+def test_staff_cannot_call_admin_functions(site, staff):  # noqa: F811
+    before = storage.custom_path().read_bytes()
+    for name in [n for n, who in ACCESS.items() if who == "admin"]:
+        r, body = ask(site, name, staff, name="시험 양식")
+        assert r.status == 403 and "관리자" in body["error"] and "login" not in body, name
+    assert storage.custom_path().read_bytes() == before
+    assert ask(site, "form_names", staff)[1] == {"ok": ["시험 양식"]}
+
+
+def test_role_is_read_on_every_request(site, staff):  # noqa: F811
+    accounts.set_role(2, "admin")
+    assert ask(site, "delete_form", staff, name="시험 양식")[1] == {"ok": None}
+    accounts.set_role(2, "staff")
+    assert ask(site, "delete_form", staff, name="시험 양식")[0].status == 403
+
+
+def test_cookie_is_httponly_and_strict(site):  # noqa: F811
+    r, body = ask(site, "login", "", login_id="admin", password=PASSWORD)
+    name, *rest = r.getheader("Set-Cookie").split("; ")
+    assert name.startswith("bd_session=") and sorted(rest) == ["HttpOnly", "Path=/", "SameSite=Strict"]
+    assert body == {"ok": {"user": {"login_id": "admin", "name": "김관리", "role": "admin"}, "first": False}}       # 토큰은 쿠키에만
+    assert ask(site, "session", token_of(r))[1] == body
+    assert ask(site, "session", f"다른=값; {token_of(r)}; b=c".encode())[1] == body       # 같은 PC의 다른 프로그램이 둔 쿠키와 섞여도
+
+
+def test_cookie_without_screen_header_is_refused(site):  # noqa: F811
+    for headers in ({"X-BD": ""}, {"Host": "example.com"}):
+        for name in ("form_names", "session", "logout"):
+            assert site(name, **headers)[0].status == 403
+    assert ask(site, "form_names")[0].status == 200
+
+
+def test_wrong_login_gives_no_cookie_and_locks(site):  # noqa: F811
+    for login_id in ("admin", "없는아이디"):
+        answers = [ask(site, "login", "", login_id=login_id, password="틀린비밀번호") for _ in range(6)]
+        assert [b["error"] for _, b in answers] == [accounts.WRONG] * 5 + [accounts.LOCKED]
+        assert {(r.status, r.getheader("Set-Cookie")) for r, _ in answers} == {(200, None)}
+
+
+def test_first_admin_only_from_this_pc_and_once(empty, monkeypatch):
+    new = {"login_id": "boss", "name": "박소장", "password": PASSWORD}
+    real = web_app.Handler.setup
+
+    def far(self):
+        real(self)
+        self.client_address = ("192.168.0.5", 5000)
+    with monkeypatch.context() as m:
+        m.setattr(web_app.Handler, "setup", far)
+        assert ask(empty, "session", "")[1]["ok"] == {"user": None, "first": False}
+        assert "프로그램이 켜진 PC" in ask(empty, "first_admin", "", **new)[1]["error"] and not accounts.has_accounts()
+    assert ask(empty, "session", "")[1]["ok"] == {"user": None, "first": True}
+    r, body = ask(empty, "first_admin", "", **new)
+    assert body["ok"]["user"] == {"login_id": "boss", "name": "박소장", "role": "admin"}
+    assert ask(empty, "form_names", token_of(r))[0].status == 200      # 만들면 바로 로그인된다
+    r, body = ask(empty, "first_admin", "", **{**new, "login_id": "other"})
+    assert "이미 계정이" in body["error"] and r.getheader("Set-Cookie") is None and len(accounts.list_accounts()) == 1
+
+
+def test_logout_ends_session_and_removes_uploads(site):  # noqa: F811
+    up = Path(site.api.save_upload("b", "a.png", b"x"))
+    other = token_of(ask(site, "login", "", login_id="admin", password=PASSWORD)[0])
+    r, body = ask(site, "logout")
+    assert body == {"ok": None} and token_of(r) == "bd_session=" and "Max-Age=0" in r.getheader("Set-Cookie")
+    assert ask(site, "form_names")[0].status == 401
+    assert up.exists() and ask(site, "form_names", other)[0].status == 200       # 같은 계정의 다른 세션이 쓰고 있다
+    ask(site, "logout", other)
+    until(lambda: not up.exists())
+
+
+def test_logging_in_again_ends_the_replaced_session(site, staff):  # noqa: F811
+    """브라우저가 버린 쿠키의 세션이 남아 로그아웃해도 올린 파일이 지워지지 않는 일이 없게."""
+    up = Path(site.api.save_upload("b", "a.png", b"x"))
+    new = token_of(ask(site, "login", login_id="admin", password=PASSWORD)[0])
+    assert ask(site, "form_names")[0].status == 401 and up.exists()
+    ask(site, "login", new, login_id="staff", password=STAFF_PASSWORD)       # 다른 사람이 이어서 로그인
+    until(lambda: not up.exists())
+
+
+def test_logout_does_not_wait_and_keeps_new_uploads(api, monkeypatch):  # noqa: F811
+    """멈추는 데 오래 걸리는 읽기가 있어도 바로 끝나고, 그사이 다시 로그인해 올린 파일은 지우지 않는다."""
+    accounts.prepare()
+    stop, old = web_app.threading.Event(), Path(read(api, "a.png")[0])
+    until(lambda: api.seen)
+    monkeypatch.setattr(api.queue[0], "cancel", stop.set)      # 취소가 아직 먹지 않은 읽기
+    waiting = read(api, "b.png")
+    api.forget_uploads(1)
+    assert stop.is_set() and old.exists()       # 읽는 중인 원본을 지우지 않는다
+    new = Path(api.save_upload("새것", "c.png", b"x"))
+    until(lambda: len(api.queue) == 1)
+    api.step.release()
+    until(lambda: not old.exists() and not Path(waiting[0]).exists())
+    assert new.exists() and not api.inbox       # 받지 않은 소식 속 문서 값도 남기지 않는다
+
+
+def test_upload_that_cannot_be_removed_is_logged_without_its_name(site, monkeypatch, caplog):  # noqa: F811
+    path = Path(site.api.save_upload("b", "김하늘 등본.png", b"x"))
+    with open(path, "rb"), caplog.at_level(logging.WARNING):
+        with accounts.connect(write=True) as db:
+            db.execute("DELETE FROM sessions")
+        site.api.forget_uploads(1)
+        until(lambda: caplog.records)
+    assert "지우지 못" in caplog.text and "김하늘" not in caplog.text
+
+
+def test_password_and_token_are_not_logged(site, capsys, monkeypatch, caplog):  # noqa: F811
+    replies = [site("login", {"login_id": "admin", "password": "틀린비밀번호99"}),
+               site("login", {"login_id": "admin", "password": PASSWORD, "더": 1}),
+               site("login", {"login_id": {"x": PASSWORD}, "password": [PASSWORD]}),
+               site("first_admin", {"login_id": "b", "name": "나", "password": PASSWORD})]
+    good, body = site("login", {"login_id": "admin", "password": PASSWORD})
+    token = token_of(good).split("=")[1]
+    with monkeypatch.context() as m:
+        m.setattr(accounts, "login", lambda *a: 1 / 0)
+        replies.append(site("login", {"login_id": "admin", "password": PASSWORD}))
+        m.setattr(accounts, "connect", lambda *a, **k: 1 / 0)
+        broken, data = site("form_names", Cookie=token_of(good))
+        assert broken.status == 500 and "error" in json.loads(data)       # 계정을 확인하지 못하면 열어 주지 않는다
+    seen = "".join(capsys.readouterr()) + caplog.text + "".join(d.decode() for _, d in replies) + body.decode() + data.decode()
+    assert "ZeroDivisionError" in seen
+    saved = b"".join(p.read_bytes() for p in site.root.rglob("*") if p.is_file())
+    for secret in (PASSWORD, "틀린비밀번호99", token, site.cookie.split("=")[1]):
+        assert secret not in seen and secret.encode() not in saved
+
+
+def test_broken_account_file_stops_before_the_window(site, monkeypatch, tmp_path):  # noqa: F811
+    accounts.db_path().write_bytes(b"x" * 5000)
+    monkeypatch.setattr(web_app, "DIST", tmp_path)
+    (tmp_path / "index.html").write_text("x")
+    monkeypatch.setattr(web_app, "find_browser", lambda: "x")
+    monkeypatch.setattr(web_app, "make_api", lambda: site.api)
+    monkeypatch.setattr(web_app, "start_server", lambda *a: pytest.fail("서버를 열었다"))
+    with pytest.raises(SystemExit, match="사무소.db"):
+        web_app.main()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junction은 Windows에만 있다")
+def test_uploads_folder_is_the_real_path_behind_a_link(tmp_path):
+    """엔진은 실제 경로를 돌려준다. LOCALAPPDATA가 링크면 올린 경로와 글자가 달라 저장이 거절된다."""
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(real)], check=True, capture_output=True)
+    code = f"import sys; sys.path[:0] = {sys.path!r}; import web_api; print(ascii(str(web_api.UPLOADS)))"
+    out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "LOCALAPPDATA": str(link)}, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == ascii(str(real.resolve() / "BridgeDocs" / "uploads"))
