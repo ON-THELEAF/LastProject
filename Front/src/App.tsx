@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { AppShell } from "@astryxdesign/core/AppShell";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
+import { HStack } from "@astryxdesign/core/HStack";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { call, DATA_EXT, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
@@ -110,7 +111,12 @@ export default function App() {
               onClick={() => go(s === "reader" && !READING.includes(screen) ? step : s)}
             />
           ))}
-          endContent={<Badge variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />}
+          endContent={
+            <HStack gap={1} vAlign="center" className="status">
+              <StatusDot variant={server ? "success" : "error"} label={server ? "서버 온라인" : "서버 오프라인"} />
+              <span aria-hidden>{server ? "서버 온라인" : "서버 오프라인"}</span>
+            </HStack>
+          }
         />
       }
     >

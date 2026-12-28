@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -12,6 +11,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Spinner } from "@astryxdesign/core/Spinner";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -20,6 +20,7 @@ import type { ReaderStore } from "./store";
 import type { Go } from "./ui";
 
 const DOUBLE_CLICK_MS = 500; // 윈도의 두 번 누르기 기본 간격
+const CROP_MAX_HEIGHT = 150; // 이름처럼 짧은 값이 화면을 다 차지하지 않게
 const isReview = (f: Field) => f.status === "review";
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
 const src = (img: PageImage) => `data:image/jpeg;base64,${img.src}`;
@@ -31,10 +32,13 @@ const nextReview = (fields: Field[], from: number) => {
 };
 const firstOf = (d?: Doc) => (d ? Math.max(0, nextReview(d.fields, -1)) : 0);
 
-const Badges = ({ f }: { f: Field }) => (
-  <HStack gap={1}>
-    <Badge variant={f.source_of_box === "AI" ? "purple" : "blue"} label={`위치 출처 ${f.source_of_box}`} />
-    <Badge variant={isReview(f) ? "error" : f.status === "auto" ? "neutral" : "success"} label={STATUS_LABEL[f.status]} />
+const Status = ({ f }: { f: Field }) => (
+  <HStack gap={3} vAlign="center">
+    <Text type="supporting">위치 출처 {f.source_of_box}</Text>
+    <HStack gap={1} vAlign="center" className="status">
+      <StatusDot variant={isReview(f) ? "error" : f.status === "auto" ? "neutral" : "success"} label={STATUS_LABEL[f.status]} />
+      <span aria-hidden>{STATUS_LABEL[f.status]}</span>
+    </HStack>
   </HStack>
 );
 
@@ -72,7 +76,7 @@ function Crop({ f, img }: { f: Field; img?: PageImage }) {
   const w = b[2] - b[0] + pad * 2;
   const h = b[3] - b[1] + pad * 2;
   return (
-    <div className="crop" style={{ aspectRatio: `${w} / ${h}` }}>
+    <div className="crop" style={{ aspectRatio: `${w} / ${h}`, maxWidth: `${(CROP_MAX_HEIGHT * w) / h}px` }}>
       <img src={src(img)} alt={`문서에 적힌 ${f.label}`} style={{ width: pct(img.w, w), left: pct(pad - b[0], w), top: pct(pad - b[1], h) }} />
       <i className={isReview(f) ? "" : "ok"} style={{ left: pct(pad, w), top: pct(pad, h), width: pct(w - pad * 2, w), height: pct(h - pad * 2, h) }} />
     </div>
@@ -118,7 +122,7 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
       <VStack gap={2}>
         <HStack hAlign="between" vAlign="center">
           <Text type="label">{f.label}</Text>
-          <Badges f={f} />
+          <Status f={f} />
         </HStack>
         <Crop f={f} img={img} />
         <Text type="large" weight="semibold">
@@ -305,7 +309,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
                 <Heading level={2}>읽은 결과 확인</Heading>
                 <Text color="secondary">남은 확인 {left}칸</Text>
               </HStack>
-              <Button label="내보내기" variant="primary" onClick={() => go("export")} />
+              <Button label="내보내기" variant={left ? "secondary" : "primary"} onClick={() => go("export")} />
             </HStack>
             {!left && <Banner status="success" title="확인할 칸이 모두 끝났어요" description="내보내기를 눌러 엑셀로 저장하세요." />}
             {canRegister(doc) && (
@@ -400,7 +404,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
                 ) : (
                 <>
                 {leftover && need > 0 && <Banner status="warning" title={`직접 확인할 칸 ${need}개가 남았어요`} description="값이 비었거나, 형식이 맞지 않거나, 이름·주소를 다시 봐야 해서 한 번에 확정하지 않았어요." />}
-                <List density="compact">
+                <List density="compact" hasDividers>
                   {rows.map(([f, i]) =>
                     i === selected ? (
                       <li key={f.key}>
@@ -413,7 +417,7 @@ export function Verify({ go, store, registered, onRegister }: { go: Go; store: R
                         />
                       </li>
                     ) : (
-                      <ListItem key={f.key} onClick={() => select(doc, i)} label={f.label} description={f.value || "(빈 값)"} endContent={<Badges f={f} />} />
+                      <ListItem key={f.key} onClick={() => select(doc, i)} label={f.label} description={f.value || "(빈 값)"} endContent={<Status f={f} />} />
                     ),
                   )}
                 </List>

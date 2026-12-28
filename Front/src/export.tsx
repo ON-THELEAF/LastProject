@@ -74,7 +74,7 @@ export function ExportPage({ go, store }: { go: Go; store: ReaderStore }) {
     }
   };
   return (
-    <Layout contentWidth={1100}>
+    <Layout>
       <LayoutContent padding={6}>
         <VStack gap={4}>
           <HStack hAlign="between" vAlign="center">
