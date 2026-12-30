@@ -37,3 +37,18 @@ export function resizeBox(b: Box, corner: Corner, p: Point): Box {
   else next.y1 = round(clamp(p.y, Math.min(1, b.y0 + MIN_H), 1));
   return next;
 }
+
+// AI가 제안한 상자를 칸 목록에 합친다. 값 크기의 작은 상자는 그 자리를 덮는 제안 상자(칸 크기)로 넓히고,
+// 어느 칸과도 겹치지 않는 제안은 새 칸이 된다. ai 표시는 사람이 고치면 화면에서 지운다
+export function merge<R extends { id: number; label: string; kind: string; box?: Box; ai?: boolean }>(rows: R[], proposed: { label: string; kind: string; box: Box }[], nextId: number) {
+  const centerIn = (a: Box, b: Box) => a.page === b.page && (a.x0 + a.x1) / 2 >= b.x0 && (a.x0 + a.x1) / 2 <= b.x1 && (a.y0 + a.y1) / 2 >= b.y0 && (a.y0 + a.y1) / 2 <= b.y1;
+  const used = new Set<number>();
+  const widened = rows.map((r) => {
+    const i = r.box ? proposed.findIndex((p, n) => !used.has(n) && centerIn(r.box!, p.box)) : -1;
+    if (i < 0) return r;
+    used.add(i);
+    return { ...r, box: proposed[i].box, ai: true };
+  });
+  const added = proposed.filter((p, i) => !used.has(i) && !rows.some((r) => r.box && (centerIn(r.box, p.box) || centerIn(p.box, r.box))));
+  return [...widened, ...added.map((p, n) => ({ ...p, id: nextId + n, ai: true }) as R)];
+}

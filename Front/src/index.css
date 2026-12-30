@@ -51,6 +51,7 @@
 .draw button { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 10%, transparent); pointer-events: none; }
 .draw button span { position: absolute; left: -2px; bottom: 100%; padding: 1px 4px; border-radius: var(--radius-inner) var(--radius-inner) 0 0; background: var(--color-accent); color: var(--color-on-accent); font-size: 11px; line-height: 14px; white-space: nowrap; opacity: 0; }
 .draw button:hover span, .draw button.on span, .names button span { opacity: 1; }
+.draw button.ai { border-style: dashed; } /* AI가 그린 상자. 사람이 옮기면 실선 */
 .draw button.on { z-index: 1; }
 /* 잡는 자리는 테두리보다 안쪽: 붙어 있는 옆 칸을 이어 그릴 때 이 상자가 잡히지 않게 */
 .draw b { position: absolute; inset: min(4px, 20%); pointer-events: auto; cursor: move; touch-action: none; }

@@ -16,7 +16,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, READ_EXT, upload, type Doc, type PageImage } from "./api";
-import type { Box } from "./box";
+import { merge, type Box } from "./box";
 import { BoxCanvas, type Row } from "./boxes";
 
 type Anchor = { text: string; page: number; x: number; y: number };
@@ -61,6 +61,10 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
   const [busy, setBusy] = useState(false);
   const [names, setNames] = useState(false); // 저장하기 전에 모든 상자와 칸 이름을 함께 본다
   const [done, setDone] = useState("");
+  const [asking, setAsking] = useState(false); // AI가 칸 상자를 그리는 중
+  const [seen, setSeen] = useState(false); // AI가 그린 상자를 [칸 이름 모두 보기]로 확인했다
+  const [note, setNote] = useState("");
+  const ask = useRef(0); // 마지막 제안 요청. 직접 그리기를 시작하면 늦게 온 답은 버린다
   const working = useRef(false); // 빠르게 두 번 눌러도 한 번만
   const nextId = useRef(1);
 
@@ -78,13 +82,41 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
       setBusy(false);
     }
   };
+  const stopAsking = () => {
+    ask.current++;
+    setAsking(false);
+  };
+  // 실패하거나 그만둬도 직접 그릴 수 있다
+  const suggest = async () => {
+    const mine = ++ask.current;
+    setAsking(true);
+    setNote("");
+    try {
+      const { fields } = await call<{ fields: { label: string; kind: string; box: Box }[] }>("suggest_boxes", doc ? { doc } : {});
+      if (mine !== ask.current) return;
+      setRows((prev) => {
+        const next = merge(prev, fields, nextId.current);
+        nextId.current = Math.max(nextId.current, ...next.map((r) => r.id + 1));
+        return next;
+      });
+      setSeen(false);
+      setNames(false);
+      if (!fields.length) setNote("AI가 칸을 찾지 못했어요. 직접 그려 주세요.");
+      else onDirty(true);
+    } catch (err) {
+      if (mine !== ask.current) return;
+      setNote(`AI 제안을 받지 못했어요. 직접 그려 주세요. (${message(err)})`);
+    }
+    setAsking(false);
+  };
   useEffect(() => {
     if (!doc) return;
     run(async () => {
       const p = await call<Proposal>("propose_form", { doc });
       setName(p.name);
-      setRows(p.fields.map((f) => ({ ...f, id: nextId.current++ })));
+      setRows(p.fields.map((f) => ({ ...f, id: nextId.current++, ai: !!f.box })));
       setAnchors(p.anchors);
+      suggest();
     });
   }, []);
 
@@ -95,13 +127,16 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
       const r = await call<{ pages: PageImage[]; anchors: Anchor[] }>("blank_form", { files: up.map((u) => u.path) });
       setPages(r.pages);
       setAnchors(r.anchors);
+      suggest();
     });
 
   const change = (next: Row[]) => {
+    stopAsking();
     setRows(next);
     onDirty(true);
   };
-  const patch = (id: number, part: Partial<Row>) => change(rows.map((r) => (r.id === id ? { ...r, ...part } : r)));
+  // 상자를 사람이 옮기거나 다시 그리면 AI가 그린 것이 아니다
+  const patch = (id: number, part: Partial<Row>) => change(rows.map((r) => (r.id === id ? { ...r, ...part, ...("box" in part ? { ai: false } : null) } : r)));
   const add = (box?: Box) => {
     const id = nextId.current++;
     change([...rows, { id, label: "", kind: AUTO, box }]);
@@ -180,6 +215,7 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
     );
 
   const boxed = rows.filter((r) => r.box).length;
+  const unseen = !seen && rows.some((r) => r.ai && r.box);
   const img = pages[page - 1];
   const left = texts?.texts.filter((t) => !removed.includes(t)).length ?? 0;
   return (
@@ -208,12 +244,17 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
                     <Button label="양식 저장" variant="primary" isDisabled={busy || !name.trim() || (!!doc && !checked)} onClick={save} />
                   </>
                 ) : (
-                  <Button label="다음: 저장할 글자 보기" variant="primary" isDisabled={busy || !rows.length} onClick={toTexts} />
+                  <Button label="다음: 저장할 글자 보기" variant="primary" isDisabled={busy || asking || unseen || !rows.length} onClick={toTexts} />
                 )}
               </HStack>
             </HStack>
             {error && <Banner status="error" title={error} />}
-            {!texts && doc && (
+            {!texts && asking && (
+              <Banner status="info" icon={<Spinner />} title="AI가 칸 상자를 그리는 중이에요" description="기다리지 않고 직접 그려도 돼요. 직접 그리면 AI 제안은 넣지 않아요." endContent={<Button label="직접 그리기" onClick={stopAsking} />} />
+            )}
+            {!texts && note && <Banner status="warning" title={note} />}
+            {!texts && !asking && unseen && <Banner status="warning" title="AI가 그린 상자(점선)를 확인하세요" description="[칸 이름 모두 보기]를 켜서 자리와 이름을 확인해야 다음으로 넘어가요." />}
+            {!texts && doc && !asking && (
               <Banner status="warning" title="상자를 칸 크기로 넓히세요" description="지금 상자는 이 문서에 적힌 값 크기예요. 그대로 두면 더 긴 값이 잘려 확인 필요가 늘어요." />
             )}
           </VStack>
@@ -231,7 +272,14 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
                 <Text color="secondary">
                   {now && !now.box ? `'${now.label || "이름 없는 칸"}'의 자리를 끌어서 그리세요.` : "값이 적힐 자리를 끌면 새 칸이 생겨요."} 글자보다 조금 넉넉하게(위아래·좌우로 글자 높이의 절반쯤) 그리세요.
                 </Text>
-                <CheckboxInput label="칸 이름 모두 보기" value={names} onChange={setNames} />
+                <CheckboxInput
+                  label="칸 이름 모두 보기"
+                  value={names}
+                  onChange={(on) => {
+                    setNames(on);
+                    if (on && !asking) setSeen(true);
+                  }}
+                />
                 {pages.length > 1 && (
                   <HStack gap={1} vAlign="center">
                     <Text color="secondary">
@@ -267,8 +315,8 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
                         <ListItem
                           key={r.id}
                           label={r.label || "이름 없는 칸"}
-                          description={r.box ? `${r.box.page}쪽` : "AI가 읽음, 늘 확인 필요"}
-                          endContent={<Text type="supporting">위치 출처 {r.box ? "상자" : "AI"}</Text>}
+                          description={r.box ? `${r.box.page}쪽` : "상자 없음: AI가 읽음, 늘 확인 필요"}
+                          endContent={<Text type="supporting">{!r.box ? "상자 없음" : r.ai ? "AI가 그린 상자" : "직접 그린 상자"}</Text>}
                           onClick={() => select(r.id)}
                         />
                       ),
@@ -309,7 +357,7 @@ function RowCard({ row, onPatch, onRemove }: { row: Row; onPatch: (part: Partial
       <VStack gap={2}>
         <TextInput label="칸 이름" value={row.label} onChange={(label) => onPatch({ label })} hasAutoFocus={!row.label} placeholder="예: 신청인 성명" width="100%" />
         <Selector label="칸 종류" options={KINDS} value={row.kind || AUTO} onChange={(kind) => kind && onPatch({ kind })} />
-        <Text type="supporting">{row.box ? `${row.box.page}쪽에 상자가 있어요` : "상자 없음: AI가 읽음, 늘 확인 필요"}</Text>
+        <Text type="supporting">{row.box ? `${row.box.page}쪽 · ${row.ai ? "AI가 그린 상자(점선)" : "직접 그린 상자(실선)"}` : "상자 없음: AI가 읽음, 늘 확인 필요"}</Text>
         <HStack gap={2}>
           {row.box && <Button label="상자 지우기" size="sm" onClick={() => onPatch({ box: undefined })} />}
           <Button label="칸 삭제" size="sm" variant="destructive" onClick={onRemove} />

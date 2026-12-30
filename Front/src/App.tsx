@@ -10,7 +10,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Text } from "@astryxdesign/core/Text";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
-import { Admin, ChangePassword, ROLE } from "./admin";
+import { Admin, ChangePassword, ROLE, AuditLog } from "./admin";
 import { call, DATA_EXT, endSession, isUploading, pollStatus, report, type Doc, type PageImage, type Template } from "./api";
 import { DocumentManager } from "./documents";
 import { ExportPage } from "./export";
@@ -136,7 +136,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
         <TopNav
           label="주 메뉴"
           heading={<Heading level={3}>BridgeDocs</Heading>}
-          startContent={[...MENU, ...(admin ? [["admin", "관리"] as [Screen, string]] : [])].map(([s, label]) => (
+          startContent={[...MENU, (admin ? (["admin", "관리"] as [Screen, string]) : (["audit", "변경 기록"] as [Screen, string]))].map(([s, label]) => (
             <TopNavItem
               key={s}
               label={label}
@@ -162,6 +162,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
       {screen === "pick" && <Pick go={go} store={store} />}
       {screen === "verify" && <Verify go={go} store={store} admin={admin} registered={registered} onRegister={register} />}
       {screen === "export" && <ExportPage go={go} store={store} />}
+      {screen === "audit" && !admin && <AuditLog own />}
       {screen === "documents" && (
         <Layout
           header={

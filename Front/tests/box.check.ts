@@ -35,3 +35,18 @@ for (let i = 0; i < 20000; i++) {
   }
 }
 console.log("상자 계산 확인 끝");
+
+// AI 제안 합치기: 상자 없는 칸·작은 값 상자는 제안한 칸 크기로, 겹치지 않는 제안은 새 칸으로
+const { merge } = await import("../src/box.ts");
+const big = { page: 1, x0: 0.2, y0: 0.1, x1: 0.6, y1: 0.14 };
+const other = { page: 1, x0: 0.2, y0: 0.3, x1: 0.6, y1: 0.34 };
+const got = merge(
+  [{ id: 1, label: "성명", kind: "auto", box: { page: 1, x0: 0.25, y0: 0.11, x1: 0.3, y1: 0.13 } }, { id: 2, label: "메모", kind: "auto" }],
+  [{ label: "이름", kind: "auto", box: big }, { label: "주소", kind: "auto", box: other }],
+  3,
+);
+assert.deepEqual(got, [
+  { id: 1, label: "성명", kind: "auto", box: big, ai: true },
+  { id: 2, label: "메모", kind: "auto" },
+  { id: 3, label: "주소", kind: "auto", box: other, ai: true },
+]);

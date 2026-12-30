@@ -18,15 +18,34 @@ def logged(who: Account, kind: str, action: str, target: str, before: str = "", 
         yield
 
 
-def audit_list(kind: str = "", account: str = "", start: str = "", end: str = "", before_id: int = 0, limit: int = 100) -> list[dict]:
-    """새것부터. account: 아이디, start·end: 이 PC 시각의 날짜(YYYY-MM-DD, 그날을 포함), before_id: 이 번호보다 앞의 것만(이어 보기)."""
+def _where(kind, account, start, end, before_id, account_id):
     where = [(sql, value) for sql, value in (("kind = ?", kind), ("login_id = ?", account), ("substr(at, 1, 10) >= ?", start),
-                                             ("substr(at, 1, 10) <= ?", end), ("id < ?", before_id)) if value]
+                                             ("substr(at, 1, 10) <= ?", end), ("id < ?", before_id), ("account_id = ?", account_id)) if value]
+    return " AND ".join([sql for sql, _ in where] or ["1"]), [value for _, value in where]
+
+
+def _rows(found) -> list[dict]:
+    names = [c[0] for c in found.description]
+    return [dict(zip(names, row)) for row in found]
+
+
+def audit_list(kind: str = "", account: str = "", start: str = "", end: str = "", before_id: int = 0, limit: int = 100, account_id: int = 0) -> list[dict]:
+    """새것부터. account: 아이디, start·end: 이 PC 시각의 날짜(YYYY-MM-DD, 그날을 포함), before_id: 이 번호보다 앞의 것만(이어 보기),
+    account_id: 그 계정이 한 것만(직원이 볼 때. 지운 계정과 아이디가 같아도 섞이지 않는다)."""
+    where, values = _where(kind, account, start, end, before_id, account_id)
     with connect() as db:
-        found = db.execute(f"SELECT * FROM audit WHERE {' AND '.join([sql for sql, _ in where] or ['1'])} ORDER BY id DESC LIMIT ?",
-                           (*[value for _, value in where], limit))
-        names = [c[0] for c in found.description]
-        return [dict(zip(names, row)) for row in found]
+        return _rows(db.execute(f"SELECT * FROM audit WHERE {where} ORDER BY id DESC LIMIT ?", (*values, limit)))
+
+
+def audit_count(kind: str = "", account: str = "", start: str = "", end: str = "", account_id: int = 0) -> int:
+    where, values = _where(kind, account, start, end, 0, account_id)
+    with connect() as db:
+        return db.execute(f"SELECT count(*) FROM audit WHERE {where}", values).fetchone()[0]
+
+
+def audit_row(id: int) -> dict | None:
+    with connect() as db:
+        return next(iter(_rows(db.execute("SELECT * FROM audit WHERE id = ?", (id,)))), None)
 
 
 def people() -> list[dict]:

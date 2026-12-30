@@ -260,44 +260,77 @@ function AccountManager({ user, saved, onRole, onDeleted }: { user: User; saved:
   );
 }
 
-type LogRow = { id: number; at: string; login_id: string; name: string; kind: string; action: string; target: string; before: string; after: string };
+type LogRow = { id: number; at: string; login_id: string; name: string; kind: string; action: string; target: string; before: string; after: string; values?: boolean; doc?: string };
 type Person = Pick<User, "login_id" | "name">;
-type LogPage = { rows: LogRow[]; more: boolean; people: Person[] };
+type LogPage = { rows: LogRow[]; more: boolean; people: Person[]; total?: number };
+type Values = { found: boolean; changes: { label: string; before: string; after: string; hidden?: boolean }[] };
 type Day = ComponentProps<typeof DateInput>["value"];
+type Filter = { start?: Day; end?: Day; account: string | null; kind: string | null };
+const NONE: Filter = { account: null, kind: null };
 const personText = (p: Person) => (p.name === p.login_id ? p.name : `${p.name} (${p.login_id})`); // "서버 PC 명령"은 이름과 아이디가 같다
-// 결과 값의 전·후는 서버 DB에 없다. 양식을 바꿔 다시 읽은 줄에는 양식 이름이 있어 그대로 보인다
-const change = (key: "before" | "after") => (r: LogRow) => (r.kind === "결과 값" && !r.before && !r.after ? <Text type="supporting">값은 결과 파일에만 있어요</Text> : r[key]);
-const LOG_COLUMNS = [
-  { key: "at", header: "시각", width: pixel(128), renderCell: (r: LogRow) => r.at.replace("T", " ") },
-  { key: "name", header: "사용자", width: pixel(130), renderCell: personText },
-  { key: "kind", header: "종류", width: pixel(80) },
-  { key: "action", header: "한 일", width: pixel(130) },
-  { key: "target", header: "대상", width: proportional(3) },
-  { key: "before", header: "전", width: proportional(2), renderCell: change("before") },
-  { key: "after", header: "후", width: proportional(2), renderCell: change("after") },
-];
+const ymd = (back: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - back);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` as Day;
+};
+const QUICK: [string, number][] = [["오늘", 0], ["최근 7일", 6], ["최근 30일", 29]];
+// 결과 값의 전·후는 서버 DB에 없다. 바꾼 본인만 [값 보기]로 결과 파일에서 읽는다. 양식을 바꿔 다시 읽은 줄에는 양식 이름이 있어 그대로 보인다
+const columns = (show: (r: LogRow) => void) => {
+  const change = (key: "before" | "after") => (r: LogRow) => {
+    if (r.kind !== "결과 값" || r.before || r.after) return r[key];
+    if (!r.values) return <Text type="supporting">바꾼 사람만 볼 수 있어요</Text>;
+    return key === "before" ? <Button label="값 보기" size="sm" variant="ghost" onClick={() => show(r)} /> : "";
+  };
+  return [
+    { key: "at", header: "시각", width: pixel(128), renderCell: (r: LogRow) => r.at.replace("T", " ") },
+    { key: "name", header: "사용자", width: pixel(130), renderCell: personText },
+    { key: "kind", header: "종류", width: pixel(80) },
+    { key: "action", header: "한 일", width: pixel(130) },
+    { key: "target", header: "대상", width: proportional(3), renderCell: (r: LogRow) => (r.doc ? `${r.target} · 문서 ${r.doc}` : r.target) },
+    { key: "before", header: "전", width: proportional(2), renderCell: change("before") },
+    { key: "after", header: "후", width: proportional(2), renderCell: change("after") },
+  ];
+};
 
-// 변경 기록: 새것부터 100줄씩. 날짜·사용자·종류로 거른다
-export function AuditLog() {
-  const [filter, setFilter] = useState<{ start?: Day; end?: Day; account: string | null; kind: string | null }>({ account: null, kind: null });
+// 변경 기록: 새것부터 100줄씩. 날짜·사용자·종류를 고르고 [검색]을 눌러 거른다. 직원(own)은 자기가 바꾼 결과 값만 본다(서버가 거른다)
+export function AuditLog({ own }: { own?: boolean } = {}) {
+  const [draft, setDraft] = useState<Filter>(NONE);
+  const [filter, setFilter] = useState<Filter>(NONE);
   const [page, setPage] = useState<Omit<LogPage, "people"> | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState<{ row: LogRow; values: Values | null; error?: string } | null>(null);
   const more = useRef<HTMLButtonElement>(null);
   const count = useRef<HTMLElement>(null);
   const turn = useRef(0); // 마지막으로 보낸 요청. 거르기를 바꾼 뒤 늦게 온 앞의 답은 버린다
+  const latest = useRef(draft); // Enter가 방금 고친 날짜보다 먼저 와도 마지막 값으로 찾게
 
-  const load = async (shown: LogRow[]) => {
+  const edit = (part: Partial<Filter>) => {
+    latest.current = { ...latest.current, ...part };
+    setDraft(latest.current);
+  };
+  const backwards = !!(draft.start && draft.end && draft.start > draft.end);
+  const search = () => {
+    const { start, end } = latest.current;
+    if (!(start && end && start > end)) setFilter({ ...latest.current });
+  };
+  const apply = (next: Filter) => {
+    latest.current = next;
+    setDraft(next);
+    setFilter({ ...next });
+  };
+
+  const load = async (rows: LogRow[]) => {
     const mine = ++turn.current;
     setBusy(true);
     setError("");
     try {
       const { start = "", end = "", account, kind } = filter;
-      const next = await call<LogPage>("audit_list", { start, end, account: account ?? "", kind: kind ?? "", before_id: shown.at(-1)?.id ?? 0 });
+      const next = await call<LogPage>("audit_list", { start, end, account: account ?? "", kind: kind ?? "", before_id: rows.at(-1)?.id ?? 0 });
       if (mine !== turn.current) return;
       if (!next.more && document.activeElement === more.current) count.current?.focus({ preventScroll: true }); // 단추가 사라져도 초점을 잃지 않게
-      setPage({ rows: [...shown, ...next.rows], more: next.more });
+      setPage({ rows: [...rows, ...next.rows], more: next.more, total: next.total });
       setPeople(next.people);
     } catch (err) {
       if (mine !== turn.current) return;
@@ -308,25 +341,56 @@ export function AuditLog() {
   useEffect(() => {
     setPage(null);
     load([]);
-  }, [filter.start, filter.end, filter.account, filter.kind]);
+  }, [filter]);
 
+  const show = async (row: LogRow) => {
+    setShown({ row, values: null });
+    try {
+      const values = await call<Values>("audit_values", { id: row.id });
+      setShown({ row, values });
+    } catch (err) {
+      setShown({ row, values: null, error: message(err) });
+    }
+  };
+
+  const applied = [
+    filter.start || filter.end ? `${filter.start ?? "처음"} ~ ${filter.end ?? "지금"}` : "",
+    filter.account ? `사용자 ${filter.account}` : "",
+    filter.kind ? `종류 ${filter.kind}` : "",
+  ].filter(Boolean).join(", ");
   return (
     <Layout>
       <LayoutContent padding={6}>
         <VStack gap={4}>
           <VStack gap={1}>
             <Heading level={2}>변경 기록</Heading>
-            <Text color="secondary">양식, 계정, 결과 값을 누가 언제 바꿨는지 보여요. 기록은 고치거나 지울 수 없어요.</Text>
+            <Text color="secondary">{own ? "내가 확정하거나 고친 결과 값의 기록이에요." : "양식, 계정, 결과 값을 누가 언제 바꿨는지 보여요."} 기록은 고치거나 지울 수 없어요.</Text>
           </VStack>
-          <HStack gap={3} vAlign="start" wrap="wrap">
-            <DateInput label="시작 날짜" width={190} hasClear value={filter.start} onChange={(start) => setFilter({ ...filter, start })} />
-            <DateInput label="끝 날짜" width={190} hasClear value={filter.end} onChange={(end) => setFilter({ ...filter, end })} />
-            <Selector label="사용자" width={220} hasClear placeholder="모두" options={people.map((p) => ({ value: p.login_id, label: personText(p) }))} value={filter.account} onChange={(account) => setFilter({ ...filter, account })} />
-            <Selector label="종류" width={150} hasClear placeholder="모두" options={["양식", "계정", "결과 값"]} value={filter.kind} onChange={(kind) => setFilter({ ...filter, kind })} />
-          </HStack>
+          <div onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT" && search()}>
+            <VStack gap={3}>
+              <HStack gap={3} vAlign="end" wrap="wrap">
+                <DateInput label="시작 날짜" width={190} hasClear value={draft.start} onChange={(start) => edit({ start })} />
+                <DateInput label="끝 날짜" width={190} hasClear value={draft.end} onChange={(end) => edit({ end })} />
+                {!own && <Selector label="사용자" width={220} hasClear placeholder="모두" options={people.map((p) => ({ value: p.login_id, label: personText(p) }))} value={draft.account} onChange={(account) => edit({ account })} />}
+                {!own && <Selector label="종류" width={150} hasClear placeholder="모두" options={["양식", "계정", "결과 값"]} value={draft.kind} onChange={(kind) => edit({ kind })} />}
+                <Button label="검색" variant="primary" onClick={search} />
+              </HStack>
+              <HStack gap={2} wrap="wrap">
+                {QUICK.map(([label, back]) => (
+                  <Button key={label} label={label} size="sm" onClick={() => apply({ ...latest.current, start: ymd(back), end: ymd(0) })} />
+                ))}
+                <Button label="초기화" size="sm" onClick={() => apply(NONE)} />
+              </HStack>
+            </VStack>
+          </div>
+          {backwards && <Banner status="error" title="끝 날짜가 시작 날짜보다 빨라요" />}
           {error && <Banner status="error" title={error} />}
+          <Text type="supporting">
+            적용한 조건: {applied || "모두"}
+            {page?.total !== undefined && ` · 찾은 기록 ${page.total}줄`}
+          </Text>
           {page && !page.rows.length && <EmptyState title="변경 기록이 없어요" description={Object.values(filter).some(Boolean) ? "날짜, 사용자, 종류를 바꿔 보세요." : undefined} />}
-          {page && page.rows.length > 0 && <Table<LogRow> aria-label="변경 기록" className="tabular-nums" data={page.rows} columns={LOG_COLUMNS} idKey="id" density="compact" verticalAlign="top" />}
+          {page && page.rows.length > 0 && <Table<LogRow> aria-label="변경 기록" className="tabular-nums" data={page.rows} columns={columns(show)} idKey="id" density="compact" verticalAlign="top" />}
           <Text ref={count} role="status" tabIndex={-1} type="supporting">
             {!page ? "" : !page.rows.length ? "기록 0줄" : page.more ? `기록 ${page.rows.length}줄까지 보여요. 뒤에 더 있어요.` : `기록 ${page.rows.length}줄을 모두 보여요.`}
           </Text>
@@ -337,6 +401,32 @@ export function AuditLog() {
           )}
         </VStack>
       </LayoutContent>
+      {shown && (
+        <Dialog isOpen onOpenChange={(open) => !open && setShown(null)} width={560} padding={4} aria-label="바꾼 값">
+          <VStack gap={3}>
+            <Heading level={3}>바꾼 값</Heading>
+            <Text type="supporting">{shown.row.at.replace("T", " ")} · {shown.row.target}</Text>
+            {shown.error && <Banner status="error" title={shown.error} />}
+            {shown.values && !shown.values.found && <Banner status="warning" title="결과 파일이 없어 값을 볼 수 없어요" />}
+            {shown.values?.found && (
+              <Table
+                aria-label="바꾼 값"
+                density="compact"
+                idKey="id"
+                data={shown.values.changes.map((c, id) => ({ id, ...c }))}
+                columns={[
+                  { key: "label", header: "칸" },
+                  { key: "before", header: "전" },
+                  { key: "after", header: "후", renderCell: (c: { after: string; hidden?: boolean }) => (c.hidden ? `${c.after} (가린 자리가 바뀜)` : c.after) },
+                ]}
+              />
+            )}
+            <HStack hAlign="end">
+              <Button label="닫기" onClick={() => setShown(null)} />
+            </HStack>
+          </VStack>
+        </Dialog>
+      )}
     </Layout>
   );
 }

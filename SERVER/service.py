@@ -22,7 +22,8 @@ from PySide6.QtCore import QThread, QTimer, Qt  # noqa: E402
 import bridgedocs as bd  # noqa: E402
 from DB import forms, storage  # noqa: E402
 from Fuc.export import export  # noqa: E402
-from Fuc.read_pipeline.read_pipeline import read_blank  # noqa: E402
+from Fuc.form_boxes.form_boxes import propose  # noqa: E402
+from Fuc.read_pipeline.read_pipeline import load_pages, ocr_lines, read_blank  # noqa: E402
 from Fuc.redact import redact  # noqa: E402
 from worker import Engine, ReadJob  # noqa: E402
 
@@ -162,6 +163,16 @@ class DesktopService:
             return forms.register_form(name, fields, anchors, remove)
         except OSError as err:
             raise ValueError(f"양식을 저장할 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
+
+    load_pages = staticmethod(load_pages)
+
+    def suggest_boxes(self, pages: list) -> list[dict]:
+        """쪽 이미지들 → 칸 상자·이름 제안(읽기·판정에는 쓰지 않는다)."""
+        ocr = self.engine.get()[2]
+        out = []
+        for i, page in enumerate(pages, 1):
+            out += propose(page, [p for L in ocr_lines(ocr, page) for p in L.get("parts", [L])], i)
+        return out
 
     def blank_form(self, files: list[Path]) -> tuple[list, list[dict]]:
         """빈 서식 파일 → (쪽 이미지 목록, 인쇄 글자 위치)."""

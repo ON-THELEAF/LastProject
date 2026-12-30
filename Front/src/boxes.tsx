@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import type { PageImage } from "./api";
 import { drawBox, moveBox, resizeBox, toPoint, type Box, type Corner, type Point } from "./box";
 
-export type Row = { id: number; label: string; kind: string; box?: Box };
+export type Row = { id: number; label: string; kind: string; box?: Box; ai?: boolean };
 type Drag = { from: Point } & ({ do: "draw" } | { do: "move"; id: number; box: Box } | { do: "resize"; id: number; box: Box; corner: Corner });
 
 const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
@@ -76,12 +76,12 @@ export function BoxCanvas({ img, page, rows, selected, names, onSelect, onBox, o
               data-id={r.id}
               aria-label={`${r.label || "이름 없는 칸"} 상자. 방향키로 옮기고 Shift와 방향키로 크기를 바꾸고 Delete로 지워요`}
               aria-pressed={r.id === selected}
-              className={r.id === selected ? "on" : ""}
+              className={[r.id === selected && "on", r.ai && "ai"].filter(Boolean).join(" ")}
               style={place(r.box)}
               onFocus={() => onSelect(r.id)}
               onKeyDown={(e) => key(e, r)}
             >
-              <span>{r.label || "이름 없음"}</span>
+              <span>{r.ai ? "AI · " : ""}{r.label || "이름 없음"}</span>
               <b>{r.id === selected && CORNERS.map((c) => <i key={c} data-corner={c} className={c} />)}</b>
             </button>
           ),

@@ -350,5 +350,7 @@ def test_bad_filters_are_refused_in_korean(site, body):  # noqa: F811
     assert said.endswith("요") and "오류" not in said
 
 
-def test_staff_cannot_see_the_log(site, staff):  # noqa: F811
-    assert ask(site, "audit_list", staff)[0].status == 403
+def test_staff_sees_no_account_or_form_rows(site, staff):  # noqa: F811
+    put("2020-01-01T00:00:00")
+    put("2020-01-01T00:00:00", "계정", "staff")
+    assert ask(site, "audit_list", staff)[1]["ok"]["rows"] == []

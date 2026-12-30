@@ -58,6 +58,9 @@ let view = await render();
 assert.equal(lines(view), ""); // 알리는 자리는 처음부터 있어야 나중에 바뀐 글을 읽는다
 assert.equal(view.one("EmptyState"), undefined); // 아직 모를 때 "없어요"라고 하지 않는다
 view.one("Selector", "종류")!.props.onChange("계정");
+view = await render();
+assert.equal(calls.length, 1); // 거르기는 [검색]을 눌러야 바뀐다
+view.one("Button", "검색")!.props.onClick();
 await render();
 assert.deepEqual(calls.map((c) => c.body.kind), ["", "계정"]);
 calls[1].answer({ rows: [row(9), row(8)], more: true, people });
@@ -86,6 +89,7 @@ assert.deepEqual([ids(view), view.one("Banner")!.props.title, view.one("Button",
 view.one("Button", "더 보기")!.props.onClick();
 view = await render();
 view.one("DateInput", "끝 날짜")!.props.onChange("2026-12-01");
+(await render()).one("Button", "검색")!.props.onClick();
 await render();
 view = await render();
 assert.equal(ids(view), undefined); // 앞의 거르기로 찾은 줄을 새 거르기 아래에 두지 않는다
@@ -98,6 +102,7 @@ assert.deepEqual([calls[5].body.end, calls[5].body.before_id, ids(view), !!view.
 for (const [place, want] of [[button, ["줄 수"]], [{}, []]] as [object, string[]][]) {
   focused.length = 0;
   view.one("Selector", "종류")!.props.onChange(want.length ? "양식" : "계정");
+  (await render()).one("Button", "검색")!.props.onClick();
   await render();
   calls.at(-1)!.answer({ rows: [row(5)], more: true, people });
   view = await render();
@@ -110,12 +115,43 @@ for (const [place, want] of [[button, ["줄 수"]], [{}, []]] as [object, string
   assert.deepEqual([focused, lines(view), view.one("Button", "더 보기")], [want, "기록 2줄을 모두 보여요.", undefined]);
 }
 
-// 전·후 칸: 값이 없는 결과 값 줄에만 안내를 보인다. 다시 읽은 줄의 양식 이름과 계정 줄은 그대로다
+// 전·후 칸: 본인이 바꾼 결과 값 줄에만 [값 보기], 남의 줄은 안내. 다시 읽은 줄의 양식 이름과 계정 줄은 그대로다
 const cells = (more: object) => ["before", "after"].map((key) => {
   const cell = view.one("Table")!.props.columns.find((c: { key: string }) => c.key === key).renderCell(row(1, more));
-  return cell?.props?.children ?? cell;
+  return cell?.props?.label ?? cell?.props?.children ?? cell;
 });
-const NOTE = "값은 결과 파일에만 있어요";
+const NOTE = "바꾼 사람만 볼 수 있어요";
 assert.deepEqual(cells({ kind: "결과 값", action: "수정" }), [NOTE, NOTE]);
+assert.deepEqual(cells({ kind: "결과 값", action: "수정", values: true }), ["값 보기", ""]);
 assert.deepEqual(cells({ kind: "결과 값", action: "양식 바꿔 다시 읽기", before: "양식 모름", after: "위임장" }), ["양식 모름", "위임장"]);
 assert.deepEqual(cells({ kind: "계정", action: "계정 만들기", after: "직원" }), ["", "직원"]);
+
+// 값 보기: 누른 줄의 값을 서버에 묻고, 파일이 없으면 그렇게 말한다
+view.one("Table")!.props.columns.find((c: { key: string }) => c.key === "before").renderCell(row(7, { kind: "결과 값", values: true })).props.onClick();
+await render();
+assert.deepEqual(calls.at(-1)!.body, { id: 7 });
+calls.at(-1)!.answer({ found: false, changes: [] });
+view = await render();
+assert.ok(JSON.stringify(view.one("Dialog")).includes("결과 파일이 없어 값을 볼 수 없어요"));
+
+// 끝 날짜가 시작 날짜보다 빠르면 알리고 찾지 않는다
+const asked = calls.length;
+view.one("DateInput", "시작 날짜")!.props.onChange("2026-12-10");
+(await render()).one("Button", "검색")!.props.onClick();
+view = await render();
+assert.deepEqual([calls.length, view.one("Banner")!.props.title], [asked, "끝 날짜가 시작 날짜보다 빨라요"]);
+
+// 빠른 단추와 초기화는 바로 찾는다
+const ymd = (back: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - back);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+for (const [label, back] of [["오늘", 0], ["최근 7일", 6], ["최근 30일", 29]] as [string, number][]) {
+  (await render()).one("Button", label)!.props.onClick();
+  await render();
+  assert.deepEqual([calls.at(-1)!.body.start, calls.at(-1)!.body.end], [ymd(back), ymd(0)]);
+}
+(await render()).one("Button", "초기화")!.props.onClick();
+await render();
+assert.deepEqual([calls.at(-1)!.body.start, calls.at(-1)!.body.end, calls.at(-1)!.body.kind], ["", "", ""]);

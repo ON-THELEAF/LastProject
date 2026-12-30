@@ -1,5 +1,5 @@
 """결과 값 기록(FEAT-037): 화면이 보낸 문서를 디스크의 결과 JSON과 맞춰 보고 누가·언제를 서버가 적는다. 전·후 값은 결과 JSON에만 남긴다."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from DB.accounts import Account
@@ -83,3 +83,12 @@ def _added(was: dict, f: dict, known: int) -> list[dict]:
         out.append({"action": action, "before": value, "after": e.get("after"), **{k: e[k] for k in ("as_written", "problem") if k in e}})
         value = e.get("after")
     return out
+
+
+def changes_at(doc: dict, at: str, near: int = 5) -> list[dict]:
+    """결과 JSON에서 변경 기록 한 줄(시각 at)에 해당하는 칸들의 [{"label", "before", "after"}].
+    칸의 시각은 기록의 시각보다 조금 앞선다: at 이하에서 가장 늦은 저장(near초 안)만 고른다."""
+    found = [(e.get("at") or "", f.get("label"), e) for f in doc.get("fields", []) for e in f.get("history") or []]
+    edge = (datetime.fromisoformat(at) - timedelta(seconds=near)).isoformat(timespec="seconds")
+    times = [t for t, _, _ in found if edge <= t <= at]
+    return [{"label": label, "before": e.get("before"), "after": e.get("after")} for t, label, e in found if times and t == max(times)]

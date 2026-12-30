@@ -24,7 +24,7 @@ from typing import NamedTuple
 
 from PySide6.QtCore import Qt
 
-from Fuc.redact.redact import check_mask, copy_name
+from Fuc.redact.redact import check_mask, copy_name, mask_value
 from Fuc.view.view import image_payload
 from DB import accounts, audit, result_log, storage
 from access import caller
@@ -105,6 +105,7 @@ class Api:
         self._ocr_busy = False                # 읽기가 아닌 일(가린 사본·빈 서식)이 OCR을 쓰는 중
         self.shelf: dict[int, int] = {}       # 계정마다 지금 올린 파일을 두는 자리의 번호. 지울 때 올려, 다시 로그인해 올린 것과 섞이지 않게 한다
         self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
+        self.blank: dict[int, list] = {}      # 계정마다 마지막으로 올린 빈 서식의 쪽 이미지(상자 제안용, 메모리에만)
         self._forms = threading.Lock()        # 양식은 한 번에 하나만 바꾼다: 기록에 적은 이름과 칸이 실제로 바뀐 것과 같게
         self._saving = threading.Lock()       # 있던 결과 JSON은 한 번에 하나만 읽고 고쳐 쓴다. DB 쓰기보다 먼저 잡는다
         # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
@@ -136,6 +137,7 @@ class Api:
         with self._turn:
             if not deleted and accounts.has_session(account_id):
                 return
+            self.blank.pop(account_id, None)
             jobs = [j for j in self.queue if j.owner[0] == account_id]
             boxes = [b for k, b in self.inbox.items() if k[0] == account_id]
             folder = self._shelf(account_id)
@@ -435,7 +437,18 @@ class Api:
         finally:
             for p in paths:
                 p.unlink(missing_ok=True)
+        self.blank[_me()[0]] = pages
         return {"pages": [image_payload(pg, 1240) for pg in pages], "anchors": anchors}
+
+    def suggest_boxes(self, doc: dict | None = None) -> dict:
+        """AI가 먼저 그리는 칸 상자(2026-12-30) → {"fields": [{"label", "kind", "box"}]}. doc이 없으면 방금 올린 빈 서식에서."""
+        if doc:
+            self._check_result_path(doc)
+            pages = self.svc.load_pages(self._uploaded(doc["files"]))
+        elif not (pages := self.blank.get(_me()[0])):
+            raise ValueError("빈 서식을 다시 올려 주세요")
+        with self._ocr_alone("끝난 뒤 다시 눌러 주세요"):
+            return {"fields": self.svc.suggest_boxes(pages)}
 
     def propose_form(self, doc: dict) -> dict:
         return self.svc.propose_form(doc)
@@ -500,9 +513,10 @@ class Api:
         except Exception as err:      # 계정은 이미 지워졌다. 오류 문구에는 파일 이름이 있을 수 있어 종류만 적는다
             log.error("지운 계정 %s의 읽기와 파일을 정리하지 못했어요(%s). 파일은 프로그램을 끝낼 때 다시 지워요", id, type(err).__name__)
 
-    # ── 변경 기록(FEAT-037). 관리자만 ──
+    # ── 변경 기록(FEAT-037). 관리자는 모든 줄, 직원은 자기가 바꾼 결과 값 줄만. 전·후 값은 누구든 자기가 바꾼 줄만 ──
     def audit_list(self, kind: str = "", account: str = "", start: str = "", end: str = "", before_id: int = 0) -> dict:
-        """새것부터 100줄. 빈 글자는 거르지 않는다는 뜻. before_id: 화면에 있는 마지막 줄의 번호(이어 보기), more: 뒤에 더 있는지, people: 고를 수 있는 사용자."""
+        """새것부터 100줄. 빈 글자는 거르지 않는다는 뜻. before_id: 화면에 있는 마지막 줄의 번호(이어 보기), more: 뒤에 더 있는지,
+        people: 고를 수 있는 사용자, total: 조건에 맞는 줄 수, 줄의 values: 전·후 값을 볼 수 있는지, doc: 문서를 가르는 번호."""
         if kind and kind not in AUDIT_KINDS or not isinstance(account, str):
             raise ValueError("종류나 사용자를 다시 고르세요")
         if not all(day == "" or _is_day(day) for day in (start, end)):
@@ -511,8 +525,36 @@ class Api:
             raise ValueError("시작 날짜가 끝 날짜보다 늦어요")
         if type(before_id) is not int or not 0 <= before_id < 2**63:
             raise ValueError("어디까지 봤는지 알 수 없어요 — 화면을 새로 고쳐 주세요")
-        rows = audit.audit_list(kind, account, start, end, before_id, AUDIT_PAGE + 1)
-        return {"rows": rows[:AUDIT_PAGE], "more": len(rows) > AUDIT_PAGE, "people": audit.people()}
+        who = caller.get().account
+        only = 0
+        if who.role != "admin":      # 화면이 무엇을 보내든 직원에게는 자기 결과 값 줄만
+            kind, account, only = "결과 값", "", who.id
+        rows = audit.audit_list(kind, account, start, end, before_id, AUDIT_PAGE + 1, only)
+        shown = [{**r, "values": self._may_see(r, who), "doc": (r["result_id"] or "")[:6]} for r in rows[:AUDIT_PAGE]]
+        people = audit.people() if not only else [{"login_id": who.login_id, "name": who.name}]
+        return {"rows": shown, "more": len(rows) > AUDIT_PAGE, "people": people, "total": audit.audit_count(kind, account, start, end, only)}
+
+    @staticmethod
+    def _may_see(row: dict, who) -> bool:
+        return row["kind"] == "결과 값" and row["account_id"] == who.id and row["action"] != REREAD and bool(row["result_id"])
+
+    def audit_values(self, id: int) -> dict:
+        """기록 한 줄의 칸별 전·후 값을 결과 파일에서 읽는다(기록에는 값이 없다). 주민·외국인등록번호 뒷자리는 가린다."""
+        row = audit.audit_row(id) if type(id) is int and 0 < id < 2**63 else None
+        if not row or not self._may_see(row, caller.get().account):      # 없는 것과 남의 것을 같은 문구로
+            raise ValueError("이 기록의 값은 볼 수 없어요")
+        for path in Path(self.svc.default_out_dir()).glob("*.json"):
+            try:
+                doc, _ = storage.read_result(path)
+            except ValueError:
+                continue
+            if doc and doc.get("result_id") == row["result_id"]:
+                hide = lambda label, v: mask_value({"label": label or "", "value": v or ""}, {"rrn": True})
+                changes = [{**c, "before": hide(c["label"], c["before"]), "after": hide(c["label"], c["after"]), "was": c} for c in result_log.changes_at(doc, row["at"])]
+                # hidden: 가린 자리만 바뀌어 전·후가 똑같아 보이는 칸
+                return {"found": True, "changes": [{"label": c["label"], "before": c["before"], "after": c["after"],
+                                                    "hidden": c["before"] == c["after"] and c["was"]["before"] != c["was"]["after"]} for c in changes]}
+        return {"found": False, "changes": []}
 
     # ── 내보내기 ──
     def export_sheets(self, docs: list[dict], shape: str, mask: dict | None = None) -> list[dict]:

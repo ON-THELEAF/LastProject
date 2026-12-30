@@ -11,6 +11,7 @@ export type Screen =
   | "documents"
   | "register"
   | "admin"
+  | "audit"
   | "builder"
   | "data"
   | "template"

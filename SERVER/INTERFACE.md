@@ -36,7 +36,8 @@ svc = DesktopService(models)
 | `change_password(old, new)` | 내 비밀번호. 이 계정의 다른 로그인은 끊겨요 |
 | `accounts()` / `add_account(login_id, name, role, password)` | 계정 목록 / 만들기. `role`은 `admin`·`staff`, 비밀번호는 8자부터 |
 | `set_role(id, role)` / `reset_password(id, password)` / `delete_account(id)` | 마지막 관리자는 직원으로 바꾸거나 지울 수 없어요 |
-| `audit_list(kind, account, start, end, before_id)` | 변경 기록을 새것부터 100줄. `{"rows", "more", "people"}`. 고치거나 지우는 기능은 없어요 |
+| `audit_list(kind, account, start, end, before_id)` | 변경 기록을 새것부터 100줄. `{"rows", "more", "people", "total"}`(`total`은 조건에 맞는 줄 수). 직원에게는 무엇을 보내든 자기가 바꾼 결과 값 줄만 와요. 고치거나 지우는 기능은 없어요 |
+| `audit_values(id)` | 기록 한 줄의 칸별 전·후 값 `{"found", "changes": [{"label", "before", "after", "hidden"}]}`(`hidden`: 가린 자리만 바뀌어 전·후가 같아 보임). 결과 값을 바꾼 본인만 볼 수 있고(관리자도 남의 것은 못 봄), 주민·외국인등록번호 뒷자리는 가려서 와요. 결과 파일이 없으면 `found: false` |
 
 - **누가 바꿨는지는 서버가 적어요.** `save_doc`이 디스크의 결과와 견주어 `history`에 `by`와 `at`을 적고, 화면이 보낸 이름은 쓰지 않아요. 값은 결과 JSON에만 있고 `사무소.db`에는 누가·언제·어느 칸인지만 남아요(결정 102).
 - 등록되지 않은 양식 이름과 칸 이름에는 개인정보가 섞일 수 있어 DB에는 "양식 모름", "n번째 칸"으로 적어요.
@@ -110,6 +111,7 @@ svc = DesktopService(models)
 | 함수 | 응답 |
 |---|---|
 | `blank_form(files)` — 올린 빈 서식(PDF·PNG·JPG) | `{"pages": [{"src", "w", "h"}], "anchors"}` |
+| `suggest_boxes(doc?)` — 방금 올린 빈 서식(또는 `doc`) | `{"fields": [{"label", "kind", "box"}]}`. 표 선과 OCR 글자로 찾은 칸 상자(관리자 전용). 틀릴 수 있어 화면에서 사람이 확인해야 저장으로 넘어가요 |
 | `propose_form(doc)` — 확인을 끝낸 `new_type: true` 문서 | `{"name", "fields": [{"label", "kind", "box"?}], "anchors"}`. 쪽 이미지는 `page_images(doc)` |
 | `form_texts(fields, anchors)` — 저장하기 전에 보기 | `{"texts": [양식 파일에 남을 글자], "printed": {칸 이름: [상자 안 글자]}}`. `printed`는 읽은 값에서 뺄 글자예요. `register_form`이 저장하는 것과 똑같아요 |
 | `form_list()` | `[{"name", "fields": 칸 수, "boxed": 상자 있는 칸 수, "trial_left": 시험 기간 남은 건수}]` |
@@ -117,7 +119,7 @@ svc = DesktopService(models)
 | `register_form(name, fields, anchors, remove=[])` | `{종류 이름: [칸 이름]}`. `remove`에 넣은 글자는 양식 파일 어디에도 저장하지 않아요 |
 
 - `box`는 `{"page": 1부터, "x0", "y0", "x1", "y1"}`(쪽 비율 0~1). 상자가 없는 칸은 AI가 읽고 자동 확정하지 않아요.
-- `blank_form`은 올린 파일을 읽자마자 지워요(실패해도). 서버에는 쪽 이미지가 남지 않으니 화면이 들고 있어야 해요. 문서를 읽는 중이면 거절해요.
+- `blank_form`은 올린 파일을 읽자마자 지워요(실패해도). 쪽 이미지는 `suggest_boxes`가 쓰도록 계정마다 마지막 것만 메모리에 두고(디스크에는 없음) 로그아웃하면 지워요. 화면에 보일 이미지는 화면이 들고 있어야 해요. 문서를 읽는 중이면 거절해요.
 - `propose_form`의 상자는 그 문서에 적힌 값 크기예요. **다른 문서의 값은 더 길 수 있으니 칸 크기로 넓히게 해 주세요.**
 - `propose_form`의 `anchors`에서는 아는 값·값 자리의 글자·숫자 4자리 이상·개인정보 모양·읽지 않은 쪽을 뺐어요. 칸으로 뽑히지 않은 이름·주소는 남을 수 있어요. **저장 전에 `form_texts`의 글자 목록을 보여 주고 문서 값을 빼게 해 주세요**(`remove`). 상자 안에 남은 글자(`printed`)는 특히 값일 수 있어요.
 - 상자가 있는 쪽의 글자만 저장해요(유의사항 쪽은 제출 문서에 없을 때가 많아요). 상자가 하나도 없으면 모든 쪽을 써요.
