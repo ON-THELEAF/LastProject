@@ -59,6 +59,7 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
   const [checked, setChecked] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [names, setNames] = useState(false); // 저장하기 전에 모든 상자와 칸 이름을 함께 본다
   const [done, setDone] = useState("");
   const working = useRef(false); // 빠르게 두 번 눌러도 한 번만
   const nextId = useRef(1);
@@ -230,6 +231,7 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
                 <Text color="secondary">
                   {now && !now.box ? `'${now.label || "이름 없는 칸"}'의 자리를 끌어서 그리세요.` : "값이 적힐 자리를 끌면 새 칸이 생겨요."} 글자보다 조금 넉넉하게(위아래·좌우로 글자 높이의 절반쯤) 그리세요.
                 </Text>
+                <CheckboxInput label="칸 이름 모두 보기" value={names} onChange={setNames} />
                 {pages.length > 1 && (
                   <HStack gap={1} vAlign="center">
                     <Text color="secondary">
@@ -241,7 +243,7 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
                 )}
               </HStack>
               {img ? (
-                <BoxCanvas img={img} page={page} rows={rows} selected={selected} onSelect={setSelected} onBox={(id, box) => patch(id, { box })} onDraw={draw} />
+                <BoxCanvas img={img} page={page} rows={rows} selected={selected} names={names} onSelect={setSelected} onBox={(id, box) => patch(id, { box })} onDraw={draw} />
               ) : (
                 <Banner status="error" title="쪽 이미지를 보여 줄 수 없어요" description="원본 파일이 없어요. 문서를 다시 넣어 읽거나, 문서 관리에서 빈 서식으로 등록하세요." />
               )}

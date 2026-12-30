@@ -53,6 +53,71 @@ def find_browser():
     return shutil.which("msedge") or shutil.which("chrome")
 
 
+LOCK_WAIT = 3      # 초. 방금 닫은 프로그램이 끝나는 중일 수 있다
+ALREADY = "이미 켜져 있어요.\n\n열려 있는 BridgeDocs 창을 쓰세요. 창이 보이지 않으면 잠시 뒤 다시 켜 보세요."
+
+
+def lock_paths() -> list[Path]:
+    """둘이 같이 켜지면 안 되는 자리: 계정 파일(켤 때 로그인을 지운다)과 올린 원본 폴더(켤 때 비운다)."""
+    from web_api import UPLOADS
+    db = accounts.db_path()
+    return [db.with_name(f"{db.name}.켜짐"), UPLOADS.with_name("uploads.켜짐")]
+
+
+def hold(path: Path):
+    """이 파일을 잡은 열린 파일. 다른 프로그램이 잡고 있으면 None. 프로그램이 죽어도 Windows가 풀어 준다.
+    shortcut: Windows에서만 막는다, 맥·리눅스에서 쓰게 되면 fcntl.flock을 더한다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "a")
+    if os.name == "nt":
+        import msvcrt
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            f.close()
+            return None
+    return f
+
+
+def hold_all() -> list | None:
+    """모두 잡으면 그 목록(끝날 때까지 들고 있는다), 하나라도 못 잡으면 None."""
+    end = time.monotonic() + LOCK_WAIT
+    while True:
+        held = [hold(p) for p in lock_paths()]
+        if all(held):
+            return held
+        for f in filter(None, held):
+            f.close()
+        if time.monotonic() >= end:
+            return None
+        time.sleep(0.5)
+
+
+def tell(text: str) -> None:
+    print(text)
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "BridgeDocs", 0x40 | 0x10000)      # 정보 그림, 맨 앞에
+
+
+def no_password_saving(profile: Path) -> None:
+    """이 프로그램이 쓰는 브라우저 프로필에서 비밀번호 저장을 묻지 않게 한다. 직원이 평소에 쓰는 브라우저 설정은 건드리지 않는다."""
+    path = profile / "Default" / "Preferences"
+    try:
+        prefs = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):      # 처음 켜거나 깨진 파일: 브라우저가 나머지를 채운다
+        prefs = {}
+    prefs = prefs if isinstance(prefs, dict) else {}
+    prefs = {**prefs, "credentials_enable_service": False, "credentials_enable_autosignin": False,
+             "profile": {**(prefs.get("profile") or {}), "password_manager_enabled": False}}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(prefs), encoding="utf-8")
+    except OSError as err:      # 묻는 창이 뜰 뿐이므로 프로그램은 켠다
+        print(f"[warn] 브라우저 설정을 바꾸지 못했어요: {err}")
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".woff2": "font/woff2"}      # 기본값은 octet-stream
     api = None      # web_api.Api (start_server가 넣음). None이면 화면 파일만 준다
@@ -158,6 +223,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         body = self._read(size)
         if body is None:
             return
+        answered = False      # 맡긴 읽기를 화면이 알게 됐는지. 오류로 답하면 화면은 모르는 읽기다
         try:
             if name == "upload":
                 result = self.api.save_upload(self.headers.get("X-Batch", ""), unquote(self.headers.get("X-Name", "")), body)
@@ -167,8 +233,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if name in LEAVES_WORK and self._logged_out():
                 if name == "upload":
                     Path(result).unlink(missing_ok=True)
-                self.api.take_back(caller.get().jobs)
                 return self._reply(TOO_LATE)
+            answered = True
         except ValueError as err:          # 엔진의 약속: 화면에 그대로 보여 줄 한국어 문구
             return self._reply({"error": str(err)})
         except sqlite3.Error:      # 다른 연결이 오래 쓰고 있거나 디스크가 가득 참. SQLite의 문구는 영어다
@@ -177,6 +243,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except Exception as err:
             traceback.print_exc()
             return self._reply({"error": f"처리 중 오류: {err}"})
+        finally:
+            if name in LEAVES_WORK:
+                jobs = caller.get().jobs
+                if jobs and not answered:
+                    self.api.take_back(jobs)
+                self.api.settle(jobs)
         self._reply(result if isinstance(result, bytes) else {"ok": result})
 
     # ── 로그인: 쿠키와 요청 주소가 필요해 Api가 아니라 여기서 한다 ──
@@ -196,10 +268,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def on_session(self) -> dict:
         return self._who(self._token())
 
-    def on_login(self, login_id: str, password: str) -> dict:
-        token = accounts.login(login_id, password)
+    def on_login(self, login_id: str, password: str, keep: bool = False) -> dict:
+        token = accounts.login(login_id, password, keep=keep)
         accounts.logout(self._token())      # 브라우저가 버릴 쿠키의 세션이 8시간 남지 않게. 앞사람의 원본과 읽기는 다시 로그인해 이어 가게 둔다
-        self.new_cookie = f"bd_session={token}"
+        self.new_cookie = f"bd_session={token}" + (f"; Max-Age={accounts.KEEP_SECONDS}" if accounts.is_kept(token) else "")
         return self._who(token)
 
     def on_first_admin(self, login_id: str, name: str, password: str) -> dict:
@@ -216,6 +288,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def on_change_password(self, old: str, new: str) -> None:
         accounts.change_password(caller.get().account.id, old, new, self._token())
+        self.new_cookie = f"bd_session={self._token()}"      # 로그인 유지가 끝났다: 창을 닫으면 사라지는 쿠키로 바꾼다
 
     def _logged_out(self) -> bool:
         """이 요청을 처리하는 사이에 로그아웃했는지. 요청이 온 때를 기준으로 본다: 그사이 8시간이 지난 것은 로그아웃이 아니다."""
@@ -242,8 +315,6 @@ def start_server(api=None):
 
 
 def make_api():
-    import offline
-    offline.ensure_offline()      # torch·paddle을 불러오기 전에
     from service import DesktopService
     from web_api import Api
     return Api(DesktopService())
@@ -255,15 +326,24 @@ def main():
     browser = find_browser()
     if not browser:
         sys.exit("Edge나 Chrome을 찾지 못했습니다.")
+    import offline
+    offline.ensure_offline()      # torch·paddle을 불러오기 전에. 계정 파일의 자리(BD_CUSTOM)도 여기서 정한다
+    try:
+        held = hold_all()      # make_api와 prepare 앞에: 둘이 올린 원본과 로그인을 지운다
+    except OSError as err:
+        sys.exit(f"프로그램 폴더에 파일을 쓸 수 없어요 — 폴더를 확인하세요: {err.filename}")
+    if not held:
+        return tell(ALREADY)
     api = make_api()
     try:
-        accounts.prepare()      # make_api 뒤에: 계정 파일의 자리(BD_CUSTOM)를 거기서 정한다
+        accounts.prepare()
     except ValueError as err:
         sys.exit(str(err))
     server = start_server(api)
     url = f"http://127.0.0.1:{server.server_port}/index.html"
     # 따로 쓰는 프로필이라야 창을 닫을 때까지 기다린다(이미 열린 Edge에 붙지 않음)
     profile = Path(os.environ.get("LOCALAPPDATA", ROOT)) / "BridgeDocs" / "edge-profile"
+    no_password_saving(profile)
     subprocess.run([browser, f"--app={url}", f"--user-data-dir={profile}",
                     "--no-first-run", "--start-maximized", *PRIVATE_FLAGS])
     api._stop_everyone()      # 창을 닫으면 읽던 작업을 멈춘다

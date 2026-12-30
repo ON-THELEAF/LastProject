@@ -1,6 +1,6 @@
 // 세션이 끝났을 때 기다렸다가 다시 보내기. node tests/relogin.check.ts
 import assert from "node:assert/strict";
-import { call, callFile, deleteOwnAccount, endSession, isUploading, onSessionEnd, pollStatus, renewWindow, retryAfterLogin, setUser, upload } from "../src/api.ts";
+import { call, callFile, deleteOwnAccount, endSession, firstSession, isUploading, OTHER_PERSON, onSessionEnd, pollStatus, renewWindow, retryAfterLogin, setUser, upload } from "../src/api.ts";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const reply = (status: number, body: object = { ok: status }) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -174,3 +174,10 @@ assert.equal(asked, 1);
 cookie = "박직원";
 login();
 assert.equal(await next, 200);
+
+// [다른 사람으로 로그인]: 쿠키가 살아 있어도 그 사람의 화면을 열지 않고 로그인 칸을 보인다
+{
+  const alive = async () => ({ user: "김관리", first: false });
+  assert.deepEqual(await firstSession(OTHER_PERSON, alive), { user: null, first: false });
+  assert.deepEqual(await firstSession("", alive), { user: "김관리", first: false });
+}

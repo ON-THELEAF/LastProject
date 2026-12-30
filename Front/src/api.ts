@@ -63,6 +63,10 @@ const never = <T>() => new Promise<T>(() => {});
 let user = "";
 export const setUser = (login_id: string) => void (user = login_id);
 
+// [다른 사람으로 로그인]이 여는 주소. 쿠키가 살아 있어도(다른 창에서 로그인한 사람) 그 사람의 화면을 열지 않고 로그인 칸을 보인다
+export const OTHER_PERSON = "?other";
+export const firstSession = async <T>(search: string, ask: () => Promise<T>) => (search === OTHER_PERSON ? { user: null, first: false } : ask());
+
 const post = async (name: string, headers: Record<string, string>, body: BodyInit, keepalive = false): Promise<Response> => {
   const from = WINDOW;
   const res = await fetch(`/api/${name}`, { method: "POST", headers: { "X-BD": "1", "X-BD-Window": WINDOW, "X-BD-User": encodeURIComponent(user), ...headers }, body, keepalive }).catch(() => null);

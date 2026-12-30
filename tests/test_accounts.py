@@ -90,7 +90,7 @@ def together(*jobs):
 def test_all_tables_exist_and_audit_cannot_change(db):
     assert {n for n, in sql(db, "SELECT name FROM sqlite_master")} >= {
         "accounts", "sessions", "login_fails", "audit", "audit_no_update", "audit_no_delete"}
-    assert sql(db, "PRAGMA user_version") == [(1,)]
+    assert sql(db, "PRAGMA user_version") == [(2,)]
     sql(db, "INSERT INTO audit (at, login_id, name, kind, action, target) VALUES ('a','b','c','d','e','f')")
     with pytest.raises(sqlite3.IntegrityError, match="고칠 수 없어요"):
         sql(db, "UPDATE audit SET name='x'")
@@ -132,7 +132,7 @@ def test_connect_reads_only_unless_asked_and_rolls_back(boss, db):
         raise KeyError
     assert accounts.list_accounts() == [boss]
     with pytest.raises(sqlite3.IntegrityError), accounts.connect(write=True) as con:       # foreign_keys=ON
-        con.execute("INSERT INTO sessions VALUES ('x', 999, 1)")
+        con.execute("INSERT INTO sessions (token_hash, account_id, expires_at) VALUES ('x', 999, 1)")
     db.rename(db.with_name("닫혔음"))                  # 연결이 남아 있으면 Windows가 막는다
 
 
@@ -267,7 +267,7 @@ def test_broken_file_stops_instead_of_starting_over(place, data):
 
 
 @pytest.mark.parametrize("query", [
-    "PRAGMA user_version = 0", "PRAGMA user_version = 2", "DROP TABLE accounts", "DROP TABLE sessions", "DROP TABLE login_fails",
+    "PRAGMA user_version = 0", "PRAGMA user_version = 3", "DROP TABLE accounts", "DROP TABLE sessions", "DROP TABLE login_fails",
     "DROP TABLE audit", "DROP TRIGGER audit_no_update", "DROP TRIGGER audit_no_delete", "DELETE FROM accounts"])
 def test_changed_file_stops(boss, db, query):
     sql(db, query)
@@ -376,7 +376,75 @@ def test_unknown_account_number(boss, bad):
 def test_deleted_number_is_not_used_again(boss):
     old = accounts.add_account("kim", "김직원", "staff", PW)
     accounts.delete_account(old.id)
-    assert accounts.add_account("kim", "김직원", "staff", PW).id > old.id
+    assert accounts.add_account("lee", "이직원", "staff", PW).id > old.id
+
+
+def test_deleted_id_cannot_be_made_again(boss, db):
+    """변경 기록은 아이디로 거른다. 다시 만들면 앞사람의 기록과 섞인다."""
+    kim = accounts.add_account("kim", "김직원", "staff", PW)
+    accounts.delete_account(kim.id)
+    before = sql(db, "SELECT count(*) FROM audit")
+    for login_id in ("kim", " KIM "):
+        assert "지운 계정" in error(accounts.add_account, login_id, "김새직원", "staff", PW)
+    with accounts.connect(write=True) as con:      # 만든 기록을 적기 전 판에서 만들어 지운 계정
+        accounts.record(con, boss, "계정", "계정 지우기", "park")
+    before = sql(db, "SELECT count(*) FROM audit")
+    assert "지운 계정" in error(accounts.add_account, "park", "박직원", "staff", PW)
+    assert accounts.list_accounts() == [boss] and sql(db, "SELECT count(*) FROM audit") == before
+
+
+# ── 로그인 유지 ──
+DAY = 24 * 60 * 60
+
+
+@pytest.fixture
+def kim(boss):
+    return accounts.add_account("kim", "김직원", "staff", PW)
+
+
+def test_kept_login_lasts_seven_days_and_a_restart(boss, kim, db):
+    keep, plain = accounts.login("kim", PW, keep=True), accounts.login("kim", PW)
+    accounts.prepare()
+    now = int(time.time())
+    assert accounts.session(keep) == kim and accounts.session(plain) is None
+    assert accounts.session(keep, now=at(now + 7 * DAY - 60)) == kim and accounts.session(keep, now=at(now + 7 * DAY + 60)) is None
+    assert keep not in str(sql(db, "SELECT * FROM sessions"))      # 해시만 남긴다
+
+
+def test_admin_login_is_never_kept(boss, kim):
+    token, staff = accounts.login("boss", PW, keep=True), accounts.login("kim", PW, keep=True)
+    assert not accounts.is_kept(token) and accounts.is_kept(staff)
+    assert accounts.session(token, now=at(time.time() + 28860)) is None
+    accounts.set_role(kim.id, "admin")      # 관리자가 되면 유지하던 로그인도 끝난다
+    assert accounts.session(staff) is None
+    accounts.prepare()
+    assert accounts.session(token) is None
+
+
+@pytest.mark.parametrize("end", ["로그아웃", "비밀번호 바꾸기", "재설정", "계정 지우기"])
+def test_kept_login_ends_at_once(boss, kim, end):
+    here, other = accounts.login("kim", PW, keep=True), accounts.login("kim", PW, keep=True)
+    if end == "로그아웃":
+        accounts.logout(here)
+        assert accounts.session(here) is None
+        return
+    if end == "비밀번호 바꾸기":
+        accounts.change_password(kim.id, PW, NEW_PW, here)
+        assert accounts.session(here) == kim and not accounts.is_kept(here)      # 하던 일은 이어서 하고, 유지만 끝난다
+        assert accounts.session(here, now=at(time.time() + 28860)) is None
+        accounts.prepare()
+    else:
+        accounts.reset_password(kim.id, NEW_PW) if end == "재설정" else accounts.delete_account(kim.id)
+    assert accounts.session(here) is None and accounts.session(other) is None
+
+
+def test_file_of_the_version_before_is_carried_over(boss, db):
+    sql(db, "ALTER TABLE sessions DROP COLUMN keep")
+    sql(db, "PRAGMA user_version = 1")
+    accounts.prepare()
+    accounts.prepare()
+    assert accounts.list_accounts() == [boss] and sql(db, "PRAGMA user_version") == [(2,)]
+    assert accounts.session(accounts.login("boss", PW)) == boss
 
 
 # ── 잠금 ──
@@ -617,7 +685,8 @@ def test_secrets_are_not_in_errors_logs_or_repr(boss, db, caplog):
 
 def test_file_is_next_to_the_custom_forms(place, monkeypatch):
     assert accounts.db_path() == place
+    before = sorted(ROOT.glob("사무소.db*"))      # 이 PC에서 프로그램을 켠 적이 있으면 진짜 파일이 있다
     accounts.prepare()
-    assert place.exists() and not list(ROOT.glob("사무소.db*"))
+    assert place.exists() and sorted(ROOT.glob("사무소.db*")) == before
     monkeypatch.delenv("BD_CUSTOM")
     assert accounts.db_path() == ROOT / "사무소.db"

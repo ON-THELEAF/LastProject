@@ -18,12 +18,13 @@ SCRYPT = {"n": 2**14, "r": 8, "p": 5}      # 1번에 약 0.2초, 메모리 16MB
 MAX_FAILS = 5
 LOCK_SECONDS = 5 * 60
 SESSION_SECONDS = 8 * 60 * 60
+KEEP_SECONDS = 7 * 24 * 60 * 60      # [로그인 유지]를 켠 직원
 FAIL_KEEP_SECONDS = 24 * 60 * 60
 MAX_FAIL_ROWS = 10_000      # 한 줄을 밀어내는 데 약 36분 걸려 잠금(5분)을 푸는 지름길이 되지 않는다
 MAX_INPUT = 1000      # NFC로 맞추는 시간이 길이의 제곱으로 늘 수 있어, 더 긴 입력은 맞추기 전에 거절한다
 WRONG = "아이디나 비밀번호가 맞지 않아요. 5번 틀리면 5분 동안 로그인할 수 없어요"
 LOCKED = "5번 틀려서 5분 동안 로그인할 수 없어요"
-VERSION = 1
+VERSION = 2
 SCHEMA = f"""
 BEGIN;
 CREATE TABLE accounts (
@@ -33,7 +34,8 @@ CREATE TABLE accounts (
   salt BLOB NOT NULL, pw_hash BLOB NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE sessions (
   token_hash TEXT PRIMARY KEY,                   -- 토큰의 sha256. 원래 토큰은 저장하지 않는다
-  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL,
+  keep INTEGER NOT NULL DEFAULT 0);              -- 1: [로그인 유지]. 프로그램을 다시 켜도 남는다
 CREATE TABLE login_fails (                       -- 없는 아이디도 똑같이 센다
   login_id TEXT PRIMARY KEY, fails INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
 CREATE TABLE audit (
@@ -83,7 +85,7 @@ def connect(write=False):
 
 
 def prepare():
-    """프로그램을 켤 때 한 번: 파일이 아예 없으면 만들고, 있으면 멀쩡한지 확인하고, 남은 세션을 지운다."""
+    """프로그램을 켤 때 한 번: 파일이 아예 없으면 만들고, 있으면 멀쩡한지 확인하고, 유지하지 않는 세션을 지운다."""
     path = db_path()
     try:
         if not path.exists():
@@ -92,7 +94,10 @@ def prepare():
             good = _is_good(db)
         if good:
             with connect(write=True) as db:
-                db.execute("DELETE FROM sessions")
+                if db.execute("PRAGMA user_version").fetchone()[0] == 1:      # 로그인 유지가 없던 파일
+                    db.execute("ALTER TABLE sessions ADD COLUMN keep INTEGER NOT NULL DEFAULT 0")
+                    db.execute(f"PRAGMA user_version = {VERSION}")
+                db.execute("DELETE FROM sessions WHERE keep = 0")
     except (OSError, sqlite3.Error, UnicodeDecodeError) as err:      # UnicodeDecodeError: 깨진 글자가 섞인 SQLite 오류 문구
         raise ValueError(f"{path.name} 파일을 쓸 수 없어요 — 다른 프로그램이 쓰고 있거나 파일이 깨졌는지 확인하세요") from err
     if not good:
@@ -123,7 +128,7 @@ def _create(path):
 def _is_good(db):
     def one(query):
         return db.execute(query).fetchone()
-    return (one("PRAGMA user_version")[0] == VERSION
+    return (one("PRAGMA user_version")[0] in (1, VERSION)
             and PARTS <= {name for name, in db.execute("SELECT name FROM sqlite_master")}
             and one("PRAGMA quick_check")[0] == "ok"
             # 계정을 만든 적이 있는데 0개면 누가 지운 파일이다. 처음 켠 것으로 보면 아무나 관리자가 된다
@@ -227,6 +232,9 @@ def add_account(login_id, name, role, password, first=False, by=None):
             raise ValueError("이미 계정이 있어요 — 로그인하세요")
         if db.execute("SELECT 1 FROM accounts WHERE login_id = ?", (login_id,)).fetchone():
             raise ValueError("이미 있는 아이디예요")
+        # 변경 기록은 아이디로 거른다: 다시 만들면 앞사람의 기록과 섞인다. 기록은 지울 수 없어 늘 남아 있다
+        if db.execute("SELECT 1 FROM audit WHERE kind = '계정' AND action IN ('계정 만들기', '계정 지우기') AND target = ?", (login_id,)).fetchone():
+            raise ValueError("지운 계정이 쓰던 아이디예요 — 다른 아이디로 만드세요")
         made = db.execute("INSERT INTO accounts (login_id, name, role, salt, pw_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                           (login_id, name, role, salt, pw_hash, datetime.now().isoformat(timespec="seconds")))
         account = Account(made.lastrowid, login_id, name, role)
@@ -242,6 +250,8 @@ def set_role(account_id, role, by=None):
             return
         record(db, who, "계정", "역할 바꾸기", old.login_id, ROLES[old.role], ROLES[role])
         db.execute("UPDATE accounts SET role = ? WHERE id = ?", (role, account_id))
+        if role == "admin":      # 관리자의 로그인은 유지하지 않는다
+            db.execute("DELETE FROM sessions WHERE account_id = ? AND keep = 1", (account_id,))
         _keep_an_admin(db)
 
 
@@ -260,7 +270,7 @@ def reset_password(account_id, password, by=None, command=False):
 
 
 def change_password(account_id, old, new, keep_token):
-    """본인이 바꾼다. 지금 비밀번호를 틀리면 로그인과 같은 횟수로 센다. keep_token의 세션만 남긴다."""
+    """본인이 바꾼다. 지금 비밀번호를 틀리면 로그인과 같은 횟수로 센다. keep_token의 세션만 남기고, 그 세션의 로그인 유지도 끝낸다."""
     new = _password(new)
     with connect() as db:
         login_id = _account(db, account_id).login_id
@@ -273,6 +283,7 @@ def change_password(account_id, old, new, keep_token):
                 raise ValueError(WRONG)
             record(db, _account(db, account_id), "계정", "비밀번호 바꾸기", login_id)
             db.execute("DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?", (account_id, _token_hash(keep_token)))
+            db.execute("UPDATE sessions SET keep = 0, expires_at = min(expires_at, ?) WHERE account_id = ?", (int(time.time()) + SESSION_SECONDS, account_id))
             db.execute("DELETE FROM login_fails WHERE login_id = ?", (login_id,))
 
 
@@ -320,8 +331,8 @@ def _forget_old_fails(db, at):
     db.execute("DELETE FROM login_fails WHERE at <= ? OR (locked_until > 0 AND locked_until <= ?)", (at - FAIL_KEEP_SECONDS, at))
 
 
-def login(login_id, password, now=time.time):
-    """맞으면 새 세션의 토큰. 틀림·잠김은 ValueError."""
+def login(login_id, password, now=time.time, keep=False):
+    """맞으면 새 세션의 토큰. 틀림·잠김은 ValueError. keep: 7일 동안 유지한다(관리자는 켜도 8시간)."""
     try:
         login_id = _login_id(login_id)
     except ValueError:
@@ -334,18 +345,23 @@ def login(login_id, password, now=time.time):
             _forget_old_fails(db, at)
             db.execute("DELETE FROM login_fails WHERE login_id = ?", (login_id,))
             db.execute("DELETE FROM sessions WHERE expires_at <= ?", (at,))
-            if not db.execute("INSERT INTO sessions SELECT ?, id, ? FROM accounts WHERE id = ? AND pw_hash = ?",
-                              (_token_hash(token), at + SESSION_SECONDS, account_id, pw_hash)).rowcount:
+            if not db.execute("INSERT INTO sessions SELECT ?, id, iif(k, ?, ?), k FROM (SELECT id, ? AND role = 'staff' AS k FROM accounts WHERE id = ? AND pw_hash = ?)",
+                              (_token_hash(token), at + KEEP_SECONDS, at + SESSION_SECONDS, keep is True, account_id, pw_hash)).rowcount:
                 raise ValueError(WRONG)      # 계산하는 사이에 비밀번호가 재설정되거나 계정이 지워짐
     return token
 
 
 def session(token, now=time.time):
-    """토큰의 계정. 없거나 8시간이 지났으면 None."""
+    """토큰의 계정. 없거나 기한(8시간, 유지하면 7일)이 지났으면 None."""
     with connect() as db:
         row = db.execute("SELECT a.id, a.login_id, a.name, a.role FROM sessions s JOIN accounts a ON a.id = s.account_id "
                          "WHERE s.token_hash = ? AND s.expires_at > ?", (_token_hash(token), now())).fetchone()
     return Account(*row) if row else None
+
+
+def is_kept(token):
+    with connect() as db:
+        return db.execute("SELECT 1 FROM sessions WHERE token_hash = ? AND keep = 1", (_token_hash(token),)).fetchone() is not None
 
 
 def has_session(account_id, now=time.time):

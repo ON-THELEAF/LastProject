@@ -30,22 +30,42 @@ def stamp(old: dict | None, new: dict, who: Account) -> tuple[dict, list[Change]
     앞의 기록은 디스크의 것을 쓰고, 그보다 뒤에 붙은 것만 새 기록으로 본다. 값과 상태는 화면이 보낸 그대로 둔다."""
     at = datetime.now().isoformat(timespec="seconds")
     form = custom_forms().get(form_name(old or new), {}).get("fields", {})
-    before = {f.get("key"): (i, f) for i, f in enumerate((old or {}).get("fields", []), 1)}
+    was_fields = (old or {}).get("fields", [])
+    before = {k: (i, f) for i, (k, f) in enumerate(zip(_keys(was_fields), was_fields), 1)}
+    keys = _keys(new["fields"])
     fields, found = [], {}
+
+    def note(action, was, place):
+        label = was.get("label")
+        found.setdefault(action, []).append(label if label in form else f"{place}번째 칸")
     for i, f in enumerate(new["fields"], 1):
         # 결과 파일이 없으면 처음 읽은 값부터 본다. 파일은 있는데 칸이 없으면 그 칸은 새로 생긴 것이다
         missing = {"label": f.get("label"), "value": ""} if old else {**f, "value": f.get("read_value", f.get("value")), "history": []}
-        place, was = before.get(f.get("key"), (i, missing))
+        place, was = before.get(keys[i - 1], (i, missing))
         past = was.get("history") or []
         added = [{"at": at, "by": who.name, **e} for e in _added(was, f, len(past))]
         fields.append({**{k: v for k, v in f.items() if k != "history"}, **({"history": [*past, *added]} if past or added else {})})
         for e in added:
-            labels = found.setdefault(e["action"], [])
-            label = was.get("label")
-            labels.append(label if label in form else f"{place}번째 칸")
+            note(e["action"], was, place)
+    # 기록이 있는 칸을 빼면 그 기록을 문서 기록으로 옮긴다(기록이 없는 칸은 잃을 것이 없다)
+    gone = []
+    for k, (i, f) in before.items():
+        if f.get("history") and k not in keys:
+            gone.append({"label": f.get("label"), "history": f["history"]})
+            note("칸 빼기", f, i)
+    past = [*((old or {}).get("history") or []), *([{"at": at, "by": who.name, "action": "칸 빼기", "fields": gone}] if gone else [])]
     doc = {k: v for k, v in new.items() if k != "history"}
-    return ({**doc, **({"history": old["history"]} if old and "history" in old else {}), "fields": fields},
+    return ({**doc, **({"history": past} if past else {}), "fields": fields},
             [Change(action, list(dict.fromkeys(labels))) for action, labels in found.items()])
+
+
+def _keys(fields: list[dict]) -> list[tuple]:
+    """칸마다 (key, 같은 key 중 몇 번째). 같은 key가 둘이면 앞의 기록이 가려져 사라지지 않게."""
+    seen = []
+    for f in fields:
+        k = str(f.get("key"))
+        seen.append((k, sum(x[0] == k for x in seen)))
+    return seen
 
 
 def _added(was: dict, f: dict, known: int) -> list[dict]:

@@ -107,6 +107,16 @@ def test_screen_of_another_account_needs_login(site, staff):  # noqa: F811
     assert site("form_names", Cookie=korean, **{"X-BD-User": quote("김직원")})[0].status == 200
 
 
+def test_kept_login_cookie(site, staff):  # noqa: F811
+    r, _ = ask(site, "login", "", login_id="staff", password=STAFF_PASSWORD, keep=True)
+    kept = token_of(r)
+    assert sorted(r.getheader("Set-Cookie").split("; ")[1:]) == ["HttpOnly", "Max-Age=604800", "Path=/", "SameSite=Strict"]
+    r, _ = ask(site, "change_password", kept, old=STAFF_PASSWORD, new="새가짜비밀번호2")
+    assert token_of(r) == kept and "Max-Age" not in r.getheader("Set-Cookie")      # 유지를 끝내고 창을 닫으면 사라지는 쿠키로
+    r, _ = ask(site, "login", "", login_id="admin", password=PASSWORD, keep=True)
+    assert "Max-Age" not in r.getheader("Set-Cookie")
+
+
 def test_wrong_login_gives_no_cookie_and_locks(site):  # noqa: F811
     for login_id in ("admin", "없는아이디"):
         answers = [ask(site, "login", "", login_id=login_id, password="틀린비밀번호") for _ in range(6)]
@@ -204,6 +214,44 @@ def test_password_and_token_are_not_logged(site, capsys, monkeypatch, caplog):  
         assert secret not in seen and secret.encode() not in saved
 
 
+def test_second_start_only_tells(monkeypatch, tmp_path):
+    """두 번째로 켜면 먼저 켠 쪽의 로그인과 올린 원본을 건드리지 않는다."""
+    accounts.prepare()
+    accounts.add_account("admin", "김관리", "admin", PASSWORD, first=True)
+    token, up = accounts.login("admin", PASSWORD), web_api.UPLOADS / "1" / "a.png"
+    up.parent.mkdir(parents=True)
+    up.write_bytes(b"x")
+    told = []
+    monkeypatch.setattr(web_app, "DIST", tmp_path)
+    (tmp_path / "index.html").write_text("x")
+    monkeypatch.setattr(web_app, "find_browser", lambda: "x")
+    monkeypatch.setattr(web_app, "tell", told.append)
+    monkeypatch.setattr(web_app, "LOCK_WAIT", 0)
+    monkeypatch.setattr(web_app.subprocess, "run", lambda *a: pytest.fail("창을 열었다"))
+    monkeypatch.setattr(web_app, "lock_paths", lambda: [tmp_path / "켜짐"])
+    first = web_app.hold(tmp_path / "켜짐")
+    web_app.main()
+    assert len(told) == 1 and "이미 켜져 있어요" in told[0] and up.exists() and accounts.session(token)
+    first.close()
+    again = web_app.hold(tmp_path / "켜짐")      # 앞의 프로그램이 끝나면 켤 수 있다
+    assert again
+    again.close()
+
+
+def test_browser_is_told_not_to_offer_saving_passwords(tmp_path):
+    prefs = tmp_path / "Default" / "Preferences"
+    web_app.no_password_saving(tmp_path)
+    prefs.write_text(json.dumps({"남길 것": 1, "profile": {"name": "가"}, "credentials_enable_service": True}), encoding="utf-8")
+    web_app.no_password_saving(tmp_path)
+    assert json.loads(prefs.read_text(encoding="utf-8")) == {
+        "남길 것": 1, "credentials_enable_service": False, "credentials_enable_autosignin": False,
+        "profile": {"name": "가", "password_manager_enabled": False}}
+    for odd in ("깨짐", "[]", '{"profile": null}', '{"x": "\\ud800"}'):
+        prefs.write_text(odd, encoding="utf-8")
+        web_app.no_password_saving(tmp_path)
+        assert json.loads(prefs.read_text(encoding="utf-8"))["credentials_enable_service"] is False, odd
+
+
 def test_broken_account_file_stops_before_the_window(site, monkeypatch, tmp_path):  # noqa: F811
     accounts.db_path().write_bytes(b"x" * 5000)
     monkeypatch.setattr(web_app, "DIST", tmp_path)
@@ -254,7 +302,13 @@ def half_sent(site, name, body, **headers):  # noqa: F811
 
 
 def uploaded():
-    return [p for p in web_api.UPLOADS.rglob("*") if p.is_file()]
+    """지우는 중인 폴더를 훑으면 Windows가 오류를 낸다(예전에 이 시험이 가끔 실패한 까닭): 다시 훑는다."""
+    for _ in range(200):
+        try:
+            return [p for p in web_api.UPLOADS.rglob("*") if p.is_file()]
+        except FileNotFoundError:
+            time.sleep(0.01)
+    raise AssertionError("올린 파일 폴더를 훑지 못했다")
 
 
 @pytest.fixture
@@ -312,6 +366,8 @@ def test_late_upload_keeps_other_files_when_someone_else_logged_in(site, staff):
 def test_reading_whose_session_ended_meanwhile_is_taken_back(reader, staff, monkeypatch, name, ends, quick):
     """맡긴 뒤 답하기 전에 세션이 끝남. 401을 주면 화면이 다시 보내 두 번 읽고, 앞 작업의 소식이 두 번째 읽기를 끝난 것으로 보이게 한다."""
     site, api, body = reader.site, reader.api, prepare(reader.api, name)
+    result = Path(body["doc"]["json_path"]) if name == "reread" else None
+    before = result and result.read_bytes()
     since, real, jobs = api.read_events()["next"], getattr(api, name), []
 
     def slow(**k):
@@ -319,7 +375,7 @@ def test_reading_whose_session_ended_meanwhile_is_taken_back(reader, staff, monk
         jobs.append(api.queue[-1])
         if quick:
             api.step.release()
-            until(lambda: not api.queue)
+            until(lambda: not api.queue) if name == "read_start" else time.sleep(0.2)      # 다시 읽기는 답하기 전에 저장하지 않는다
         if ends == "로그아웃":
             ask(site, "logout")
         else:
@@ -332,6 +388,7 @@ def test_reading_whose_session_ended_meanwhile_is_taken_back(reader, staff, monk
     assert r.status == 200 and "로그인이 끝났어요" in answer["error"] and "login" not in answer
     until(lambda: not api.queue)
     assert quick or jobs[0].cancelled
+    assert not result or result.read_bytes() == before      # 화면에는 옛 값이 남으므로 결과 파일도 바뀌지 않아야 한다
     if ends == "로그아웃":
         return until(lambda: not uploaded())
     assert Path(body.get("files", body.get("doc", {}).get("files"))[0]).exists()       # 다시 로그인해 이어서 쓴다
@@ -423,3 +480,18 @@ def test_logout_finishes_even_if_cleaning_fails(site, monkeypatch):  # noqa: F81
     r, body = ask(site, "logout")
     assert body == {"ok": None} and token_of(r) == "bd_session=" and cancelled == [1]
     assert ask(site, "form_names")[0].status == 401
+
+
+def test_reread_that_answered_with_an_error_does_not_save(reader, monkeypatch):
+    """맡긴 뒤 세션을 확인하다 계정 파일 오류가 나면 화면에는 오류가 보인다: 결과 파일도 그대로여야 한다."""
+    site, api, body = reader.site, reader.api, prepare(reader.api, "reread")
+    result = Path(body["doc"]["json_path"])
+    before = result.read_bytes()
+
+    def broken(self):
+        raise accounts.sqlite3.OperationalError("locked")
+    monkeypatch.setattr(web_app.Handler, "_logged_out", broken)
+    api.step.release()
+    assert "error" in ask(site, "reread", **body)[1]
+    until(lambda: not api.queue)
+    assert result.read_bytes() == before

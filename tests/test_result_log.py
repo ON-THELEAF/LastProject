@@ -287,3 +287,49 @@ def test_cancelled_reread_leaves_no_row(api, one):  # noqa: F811
         api.cancel_all()
         until(lambda: not api.queue)
     assert value_rows() == before and "history" not in saved(one)
+
+
+# ── 기록이 있는 칸을 뺀 요청 ──
+def removed_entry(doc):
+    return next(h for h in doc["history"] if h["action"] == "칸 빼기")
+
+
+@pytest.mark.parametrize("how", ["칸을 뺌", "이름을 바꿈", "모두 뺌"])
+def test_history_of_a_removed_field_is_kept(old, who, how):
+    fields = {"칸을 뺌": old["fields"][1:], "이름을 바꿈": [{**old["fields"][0], "key": "딴것", "history": []}, old["fields"][1]], "모두 뺌": []}[how]
+    doc, changes = stamp(old, {**old, "fields": fields}, who)
+    entry = removed_entry(doc)
+    assert entry["by"] == "김직원" and entry["fields"] == [{"label": "성명", "history": history(old, "성명")}]
+    assert ("칸 빼기", ["성명"]) in [tuple(c) for c in changes]
+    again, changes = stamp(doc, {**doc, "fields": fields}, who)
+    assert again["history"] == doc["history"] and "칸 빼기" not in [c.action for c in changes]      # 다시 저장해도 또 적지 않는다
+
+
+def test_removing_a_field_without_history_adds_nothing(old, who):
+    """칸 고르기: 기록이 없는 칸은 빼도 잃을 것이 없다."""
+    doc, changes = stamp(old, {**old, "fields": old["fields"][:1]}, who)
+    assert "history" not in doc and changes == []
+
+
+def test_reread_keeps_history_of_fields_left_out_of_the_request(api, one):  # noqa: F811
+    reread(api, {**one, "fields": []})
+    assert [(h["by"], h["after"]) for h in removed_entry(saved(one))["fields"][0]["history"]] == [("갑", "김하늘")]
+    assert [h["action"] for h in saved(one)["history"]] == ["칸 빼기", "양식 바꿔 다시 읽기"]
+
+
+def test_saving_while_rereading_does_not_lose_history(api, one):  # noqa: F811
+    with as_(GAP):
+        api.reread(one, "갑")
+        api.save_doc(decided(one, "성명", "김하는", "edited"))
+        api.step.release()
+        until(lambda: not api.queue)
+    (entry,) = saved(one)["history"]
+    assert [h["after"] for h in entry["fields"][0]["history"]] == ["김하늘", "김하는"]
+
+
+def test_two_fields_with_one_key_keep_their_history(old, who):
+    """같은 key를 두 번 보낸 뒤 하나만 보내도 앞의 기록이 남는다."""
+    one = {**old, "fields": [field("주소", "1", "review")]}
+    twin, _ = stamp(one, {**one, "fields": [export.decide(one["fields"][0], "2", "edited"), one["fields"][0]]}, who)
+    doc, changes = stamp(twin, one, who)
+    assert "2" in [h["after"] for f in [*doc["fields"], *doc.get("history", [])] for h in f.get("history", [])] and changes

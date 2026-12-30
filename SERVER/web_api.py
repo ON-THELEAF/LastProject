@@ -191,24 +191,29 @@ class Api:
         job.groups, job.target = [ok], doc["json_path"]
         with self._saving:
             old, _ = storage.read_result(Path(job.target))
-        past, _ = result_log.stamp(old, doc, who)
-        # 다시 읽으면 칸이 새로 만들어지므로, 앞서 직원이 확정·수정한 기록은 문서 기록에 옮겨 둔다(FEAT-037)
+        if old is None or result_log.stamp(old, doc, who)[1]:      # 아직 저장하지 않은 확정·수정: 먼저 저장해 기록에 남긴다
+            self.save_doc(doc)
+            old = old or doc
         entry = {"at": datetime.now().isoformat(timespec="seconds"), "by": who.name, "action": REREAD,
-                 "before": (old or {}).get("doc_name") or doc["doc_name"], "after": form or "양식 없음",
-                 "fields": [{"label": f["label"], "history": f["history"]} for f in past["fields"] if f.get("history")]}
+                 "before": (old or {}).get("doc_name") or doc["doc_name"], "after": form or "양식 없음"}
         name = result_log.form_name(old or doc)
         # 읽기 스레드에는 부른 사람이 없어 여기서 정해 둔다. 취소하거나 실패한 읽기는 기록하지 않게 저장할 때 적는다
-        job.save = lambda target, r: self._save_reread(target, r, entry, result.id, lambda: self._change(
+        job.save = lambda target, r: self._save_reread(job, target, r, entry, result.id, lambda: self._change(
             who, "결과 값", REREAD, name, name, entry["after"], result_id=result.id))
         return self._run(job)
 
-    def _save_reread(self, target: Path, r: dict, entry: dict, result_id: str, change) -> dict:
+    def _save_reread(self, job, target: Path, r: dict, entry: dict, result_id: str, change) -> dict:
         """다시 읽은 결과를 기록과 함께 저장한다. 못 하면 ValueError이고 앞의 결과가 그대로 남는다."""
         if r.get("error"):
             return r
+        job.answered.wait()      # 맡겼다고 답하기 전에 저장하면, 그사이 로그인이 끝난 화면에는 옛 값이 남고 파일만 바뀐다
+        if job.dropped:
+            raise ValueError("로그인이 끝나 저장하지 않았어요")
         try:
             with self._saving:
                 old, data = storage.read_result(target)
+                # 다시 읽으면 칸이 새로 만들어지므로, 지금까지 확정·수정한 기록은 문서 기록에 옮겨 둔다(FEAT-037)
+                entry = {**entry, "fields": [{"label": f.get("label"), "history": f["history"]} for f in (old or {}).get("fields", []) if f.get("history")]}
                 r = {**r, "history": [*(old or {}).get("history", []), entry], "result_id": result_id}
                 storage.save_result({**r, "json_path": str(target)}, change(), data)
         except sqlite3.Error as err:
@@ -223,6 +228,9 @@ class Api:
         job.used = self.used_names
         job.owner, job.left, job.started = _me(), len(job.groups), False      # left: 아직 끝나지 않은 문서 수, started: 차례가 왔는지
         job.tag, job.dropped = object(), False      # 소식에 작업을 직접 달면 끝난 작업이 메모리에서 풀리지 않는다
+        job.answered = threading.Event()      # 맡긴 요청에 답할 차례가 됐는지(settle). 서버를 거치지 않고 부르면 기다릴 답이 없다
+        if (jobs := caller.get().jobs) is None:
+            job.answered.set()
         end = {"type": "finished", "ok": 0, "fail": 0}
 
         def add(e: dict, docs: int = 0) -> None:
@@ -262,7 +270,7 @@ class Api:
             self.inbox.setdefault(job.owner, Inbox())
             threading.Thread(target=run, daemon=True).start()
             self.queue.append(job)      # 스레드가 시작된 뒤에: 시작하지 못한 작업이 줄을 막지 않게(스레드는 _turn을 기다린다)
-        if (jobs := caller.get().jobs) is not None:
+        if jobs is not None:
             jobs.append(job)
         return len(job.groups) + len(job.rejected)
 
@@ -277,6 +285,12 @@ class Api:
                 if box:
                     box.events = [News(DROPPED) if getattr(e, "of", None) in tags else e for e in box.events]
             self._cancel(jobs)
+
+    @staticmethod
+    def settle(jobs: list) -> None:
+        """이 요청이 맡긴 읽기를 되돌릴지 정해졌다: 다시 읽은 결과를 저장해도 된다. 서버만 부른다."""
+        for job in jobs:
+            job.answered.set()
 
     def _wait_turn(self, job, add) -> None:
         """줄의 맨 앞이 될 때까지 기다린다. 취소된 작업은 모델을 쓰지 않으므로 기다리지 않는다."""

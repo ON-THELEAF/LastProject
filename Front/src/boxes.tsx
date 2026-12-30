@@ -11,11 +11,12 @@ const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-STEP, 0], ArrowR
 const place = (b: Box) => ({ left: `${b.x0 * 100}%`, top: `${b.y0 * 100}%`, width: `${(b.x1 - b.x0) * 100}%`, height: `${(b.y1 - b.y0) * 100}%` });
 
 // 쪽 이미지 위에 칸 상자를 그리고 옮기고 크기를 바꾼다. 끌기 = 그리기, 상자 끌기 = 옮기기, 모서리 끌기 = 크기, 방향키/Shift+방향키/Delete
-export function BoxCanvas({ img, page, rows, selected, onSelect, onBox, onDraw }: {
+export function BoxCanvas({ img, page, rows, selected, names, onSelect, onBox, onDraw }: {
   img: PageImage;
   page: number;
   rows: Row[];
   selected: number | null;
+  names: boolean; // 모든 상자의 칸 이름을 보인다
   onSelect: (id: number) => void;
   onBox: (id: number, box?: Box) => void;
   onDraw: (box: Box) => void;
@@ -64,7 +65,7 @@ export function BoxCanvas({ img, page, rows, selected, onSelect, onBox, onDraw }
   };
 
   return (
-    <div ref={root} className="shot draw" onPointerDown={down} onPointerMove={move} onPointerUp={(e) => end(e, true)} onPointerCancel={(e) => end(e, false)}>
+    <div ref={root} className={`shot draw${names ? " names" : ""}`} onPointerDown={down} onPointerMove={move} onPointerUp={(e) => end(e, true)} onPointerCancel={(e) => end(e, false)}>
       <img src={`data:image/jpeg;base64,${img.src}`} alt={`${page}쪽`} draggable={false} />
       {rows.map(
         (r) =>
