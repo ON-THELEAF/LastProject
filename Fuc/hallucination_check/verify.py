@@ -17,6 +17,7 @@ R_B = "위치 출처 AI — 확인하세요"      # 다른 검사를 모두 통�
 R_EDGE = "글자가 칸 상자 가장자리에 걸림 — 확인하세요"
 R_CONF = "OCR 확신도가 낮음 — 확인하세요"
 R_PRINTED = "서식 인쇄 글자만 읽힘 — 확인하세요"
+R_BLANK = "빈칸으로 보여요"
 R_ALIGN = "페이지를 서식 자리에 맞추지 못함 — 확인하세요"
 R_FORMAT = "번호 형식이 맞지 않음 — 확인하세요"
 R_DATE = "날짜 형식이 맞지 않음 — 확인하세요"
@@ -232,3 +233,41 @@ def decide(spec, first, second, lines, *, path, second_failed=False):
     cands = list(dict.fromkeys(v for v in ((final, *raws, *dates) if cut else (final, second_v if format_ok(kind, second_v, spec) else "")) if v)) if review else []
     return {"value": final, "status": "review" if review else "auto", "reason": reason,
             "checks": {"second": sec, "page": page}, "candidates": cands}
+
+
+# ───────── 빈칸·칸 이름(2026-12-30 승인). 확인 필요로만 보내고, 자동 확정을 늘리지 않는다 ─────────
+# 서식 표 머리에 흔한 칸 이름. 값이 이 낱말 하나뿐이면 빈칸의 옆 칸 이름을 읽은 것. '배우자'처럼 값도 되는 낱말은 넣지 않는다
+COMMON_LABELS = ("성명", "이름", "주소", "용도", "차종", "생년월일", "주민등록번호", "외국인등록번호", "전화번호", "휴대전화", "휴대전화번호", "연락처",
+                 "접수번호", "접수일", "접수일시", "발급일", "발급일시", "처리기간", "처리일", "등록번호", "신청인", "대리인", "신고인", "수수료", "첨부서류", "구분", "관계", "비고")
+HEADER_PRINT = re.compile(r"별지\s*제?\s*\d+\s*호(\s*의\s*\d+)?\s*서식")      # 서식 맨 위 법령 줄
+
+
+def _strip_label(value, label, kind):
+    """값 맨 앞·뒤의 칸 이름을 뗀다. 남는 것이 없으면 그대로. 이름 칸은 띄어져 있을 때만('성명수'라는 이름이 있다)."""
+    name = r"\s*".join(map(re.escape, squash(label)))
+    if not name:
+        return value
+    sep = r"[\s:：(]+" if kind == "name" else r"[\s:：]*"
+    out = re.sub(rf"^\s*{name}{sep}(?=\S)|(?<=\S){sep}{name}\s*$", "", value)
+    return out.strip() or value
+
+
+def tidy_printed(rows, words):
+    """칸 행들 → 새 행들. words: 등록 양식의 빈 서식 인쇄 글자(양식 모름이면 빈 목록).
+    ① 값이 칸 이름·법령 줄뿐 → 값을 비우고 '빈칸으로 보여요' ② 값이 서식의 인쇄 글자뿐 → 값은 두고 확인 필요 ③ 값 앞뒤의 자기 칸 이름은 뗀다."""
+    labels = {squash(x) for x in (*COMMON_LABELS, *(r["label"] for r in rows))}
+    printed = {squash(w) for w in words}
+    out = []
+    for r in rows:
+        value = (r["value"] or "").strip()
+        key = squash(value)
+        if key and (key in labels or HEADER_PRINT.search(value)):
+            out.append({**r, "value": "", "status": "review", "reason": R_BLANK, "candidates": [value]})
+            continue
+        stripped = _strip_label(value, r["label"], r["kind"]) if value else value
+        if stripped != value:
+            r = {**r, "value": stripped, "status": "review", "reason": r["reason"] or R_PRINTED, "candidates": [stripped, value]}
+        elif len(key) > 1 and key in printed and r["status"] == "auto":
+            r = flag_review(r, R_PRINTED)
+        out.append(r)
+    return out

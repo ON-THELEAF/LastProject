@@ -1,4 +1,5 @@
 """문서 읽기 진입점: 문서 입력·종류 판별·분석·자동 확정/확인 필요  (bridgedocs.py에서 나눔)"""
+import difflib
 import json
 import re
 import tempfile
@@ -194,7 +195,43 @@ def match_form(lines_list, forms):
     ranked = form_scores(lines_list, forms)
     if not ranked or ranked[0][1] < FORM_MIN or (len(ranked) > 1 and ranked[0][1] - ranked[1][1] < FORM_GAP):
         return None, ranked
+    title = form_title(ranked[0][0], forms[ranked[0][0]])
+    if title and not has_title(title, lines_list):
+        return None, ranked
     return ranked[0][0], ranked
+
+
+TITLE_LIKE = 0.5        # 인쇄 글자가 양식 이름과 이만큼 닮아야 제목으로 본다
+TITLE_GENERIC = {"신청서", "신고서", "청구서", "확인서", "증명서", "동의서", "위임장", "통지서"}      # 어느 서식에나 있는 말
+
+
+def _letters(s):
+    """제목 비교용: 글자·숫자만(괄호·가운뎃점·띄어쓰기는 OCR마다 다르다)."""
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", str(s))
+
+
+def form_title(name, fm):
+    """양식의 제목(글자만) 또는 None. 1쪽 위쪽 인쇄 글자(둘로 나뉜 제목은 이어서) 중 '서·장·증'으로 끝나거나 양식 이름이 든 것에서
+    이름과 가장 닮은 것. 없으면 None — 제목을 모르는 양식은 낱말 점수만으로 판별한다."""
+    name = _letters(name)
+    top = [a["text"] for a in fm.get("anchors") or [] if a.get("page", 1) == 1 and a.get("y", 0) < 0.35] or list(fm.get("words") or [])
+    top = [_letters(t) for t in top]
+    cands = [c for c in top + [a + b for a, b in zip(top, top[1:])]
+             if 3 <= len(c) <= 40 and c not in TITLE_GENERIC and (name in c or c.endswith(("서", "장", "증")))]
+    like = lambda c: (name in c, difflib.SequenceMatcher(None, name, c, autojunk=False).ratio())
+    best = max(cands, key=like, default=None)
+    return best if best and max(like(best)) >= TITLE_LIKE else None
+
+
+def has_title(title, lines_list):
+    """쪽 글자 어딘가에 제목이 있는가. 글자 한두 개를 잘못 읽은 것은 같은 제목으로 본다(짧은 제목은 한 개)."""
+    text = _letters(" ".join(L["text"] for lines in lines_list for L in lines))
+    row = [0] * (len(text) + 1)       # 편집 거리(제목 전체 ↔ 글의 아무 조각)
+    for i, t in enumerate(title, 1):
+        prev, row = row, [i]
+        for j, c in enumerate(text, 1):
+            row.append(min(prev[j - 1] + (t != c), prev[j] + 1, row[j - 1] + 1))
+    return min(row) <= (1 if len(title) <= 6 else 2)
 
 
 def type_question(names):
@@ -392,7 +429,7 @@ def read_fields(fm, model, proc, ocr, pages, lines_list, check):
             g = got.get(key, {})
             r = _b_decide(sp, g.get("ans", ""), g.get("ans2"), 0, model, proc, pages, lines_list)
             out.append(_row(key, sp, r, 0, None, "B", lines_list[0]))
-    return out
+    return tidy_printed(out, fm.get("words") or [])
 
 
 def align_page(fm, img, lines, page):
@@ -406,7 +443,7 @@ def align_page(fm, img, lines, page):
 
 def read_a_field(sp, model, proc, ocr, img, lines, check):
     """A경로 칸 하나(2026-12-02 사용자 결정).
-    첫 값 = 상자 자리를 PaddleOCR로. 상자 안 인쇄 글자는 뺀다(빼고 비면 확인 필요).
+    첫 값 = 상자 자리를 PaddleOCR로. 상자 안 인쇄 글자는 뺀다(빼고 비면 "빈칸으로 보여요").
     두 번째 판독 = 이름·번호·날짜·기관·주소 칸은 같은 상자를 확대해 Qwen에 OCR 힌트 없이, 나머지는 확대해 PaddleOCR로
     (이때 OCR 확신도가 낮으면 확인 필요). 글자가 상자 가장자리에 걸리면 어느 칸이든 확인 필요(잘린 값)."""
     printed = sp.get("printed", [])
@@ -440,7 +477,7 @@ def read_a_field(sp, model, proc, ocr, img, lines, check):
     r = {**r, "checks": {**r["checks"], "edge_over": a.get("edge_over"), "glyph_h": a.get("glyph_h"),
                          "ocr_cands": [[t for t, _ in c] for c in a["cands"]] if a.get("cands") else None}}
     if warn == R_PRINTED:       # 값이 서식 인쇄 글자뿐: 빈 값 사유 대신 이 사유로
-        return {**r, "status": "review", "reason": R_PRINTED}
+        return {**r, "status": "review", "reason": R_BLANK}
     return flag_review(r, warn)
 
 
@@ -464,8 +501,9 @@ def read_new_fields(fm, first, page_of, model, proc, pages, lines_list, check):
         keys = [k for k in first if page_of[k] == pi]
         check()
         second.update(parse_joint(ask(model, proc, pages[pi], joint_question(fm, keys), max_new=40 * len(keys) + 40)[0], keys))
-    return [_row(k, fm["fields"][k], _b_decide(fm["fields"][k], v, second.get(k), page_of[k], model, proc, pages, lines_list),
+    rows = [_row(k, fm["fields"][k], _b_decide(fm["fields"][k], v, second.get(k), page_of[k], model, proc, pages, lines_list),
                  page_of[k], None, "B", lines_list[page_of[k]]) for k, v in first.items()]
+    return tidy_printed(rows, [])
 
 
 def group_documents(files):
@@ -495,7 +533,7 @@ from Fuc.path_b_vlm.path_b_vlm import ask, garbled, load, with_ocr  # noqa: E402
 from Fuc.pdf_text.pdf_text import extract_text_layer, is_hangul  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
-from Fuc.hallucination_check.verify import R_ALIGN, R_CONF, R_EDGE, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, zoom_second  # noqa: E402,F401
+from Fuc.hallucination_check.verify import R_ALIGN, R_BLANK, R_CONF, R_EDGE, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, tidy_printed, zoom_second  # noqa: E402,F401
 from Fuc.path_a_ocr.ctc_beam import alternatives, ocr_gap  # noqa: E402
 from Fuc.redact.redact import line_parts, span_rects  # noqa: E402
 from Fuc.path_a_ocr.align import find_transform, to_page, warp  # noqa: E402

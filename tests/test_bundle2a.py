@@ -241,7 +241,7 @@ def test_only_printed_text_is_review(tmp_path, monkeypatch, cert_lines):
     register(monkeypatch, tmp_path, [{"label": "과정명", "kind": "text", "box": BOX, "printed": ["(서명 또는 인)"]}])
     Calls(monkeypatch, {.1: "(서명 또는"})
     f = by_label(run(tmp_path, cert_lines))
-    assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "서식 인쇄 글자만 읽힘 — 확인하세요"
+    assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "빈칸으로 보여요" and f["과정명"]["value"] == ""
 
 
 def test_box_page_beyond_document_is_empty_review(tmp_path, monkeypatch, cert_lines):
