@@ -14,7 +14,7 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { call, reasonText, report, reviewCount, STATUS_LABEL, unreadText, type Doc, type Field, type PageImage } from "./api";
+import { call, needsFormCheck, reasonText, report, reviewCount, STATUS_LABEL, unreadText, type Doc, type Field, type PageImage } from "./api";
 import { shownCandidates } from "./candidates";
 import type { ReaderStore } from "./store";
 import { Status, type Go } from "./ui";
@@ -209,21 +209,18 @@ function FieldCard({ f, img, tooSoon, onDecided }: { f: Field; img?: PageImage; 
   );
 }
 
-// 판별한 양식 보기·바꾸기(결정 42·74)
-function FormBar({ doc, onChange }: { doc: Doc; onChange: (form: string) => void }) {
+// 다시 읽을 양식 고르기(결정 42·74)
+function ChangeForm({ doc, onChange }: { doc: Doc; onChange: (form: string) => void }) {
   const [forms, setForms] = useState<string[] | null>(null); // 창이 열려 있을 때만
   const now = doc.new_type ? "" : doc.doc_name;
   const [form, setForm] = useState(now);
-  const how = doc.new_type ? "등록된 양식과 맞지 않아 AI가 칸을 찾았어요" : doc.form_match?.status === "chosen" ? "직원이 고른 양식" : "자동으로 찾은 양식";
   const open = () =>
     call<string[]>("form_names").then((names) => {
       setForm(now);
       setForms(names);
     }, report);
   return (
-    <HStack gap={2} vAlign="center" wrap="wrap">
-      <Text weight="semibold">양식: {doc.new_type ? `양식 모름 (${doc.doc_name})` : doc.doc_name}</Text>
-      <Text type="supporting">{how}</Text>
+    <>
       <Button label="양식 바꾸기" size="sm" onClick={open} />
       <Dialog isOpen={!!forms} onOpenChange={(o) => !o && setForms(null)} width={480} padding={4}>
         <VStack gap={4}>
@@ -250,6 +247,18 @@ function FormBar({ doc, onChange }: { doc: Doc; onChange: (form: string) => void
           </HStack>
         </VStack>
       </Dialog>
+    </>
+  );
+}
+
+// 판별한 양식 보기·바꾸기
+function FormBar({ doc, onChange }: { doc: Doc; onChange: (form: string) => void }) {
+  const how = doc.new_type ? "등록된 양식과 맞지 않아 AI가 칸을 찾았어요" : doc.form_match?.status === "chosen" ? "직원이 고른 양식" : "자동으로 찾은 양식";
+  return (
+    <HStack gap={2} vAlign="center" wrap="wrap">
+      <Text weight="semibold">양식: {doc.new_type ? `양식 모름 (${doc.doc_name})` : doc.doc_name}</Text>
+      <Text type="supporting">{how}</Text>
+      <ChangeForm doc={doc} onChange={onChange} />
     </HStack>
   );
 }
@@ -312,6 +321,7 @@ export function Verify({ go, store, admin, registered, onRegister }: { go: Go; s
       .catch(report);
 
   const need = reviewCount(doc);
+  const askForm = needsFormCheck(doc) && !rereading;
   const canRegister = (d: Doc) => d.new_type && !reviewCount(d) && !registered.includes(d.json_path) && !store.rereading.includes(d.json_path);
   const rows = doc.fields.map((f, i) => [f, i] as const).filter(([f]) => show === "all" || isReview(f) === (show === "review"));
   const now = rereading ? undefined : rows.find(([, i]) => i === selected)?.[0]; // 목록 위에 붙박아 보여 줄 칸
@@ -341,6 +351,24 @@ export function Verify({ go, store, admin, registered, onRegister }: { go: Go; s
                   </HStack>
                 }
                 description="등록해 두면 다음부터 같은 서식의 문서를 칸 자리에서 읽어요."
+              />
+            )}
+            {askForm && (
+              <Banner
+                key={doc.json_path + doc.doc_name}
+                status="warning"
+                title={
+                  <HStack gap={2} vAlign="center">
+                    이 양식이 맞나요?
+                    <Button label="맞아요" size="sm" onClick={() => store.setDoc({ ...doc, form_ok: true })} />
+                    <ChangeForm doc={doc} onChange={(form) => store.reread(doc, form)} />
+                  </HStack>
+                }
+                description={
+                  doc.form_match?.title === "different"
+                    ? `문서의 제목이 등록된 "${doc.doc_name}" 양식과 조금 달라요. 문서의 제목을 보고 고르세요.`
+                    : `등록된 "${doc.doc_name}" 양식에서 제목을 찾지 못해 견줄 수 없었어요. 문서를 보고 고르세요.`
+                }
               />
             )}
             {!rereading && unreadText(doc) && (
@@ -448,8 +476,8 @@ export function Verify({ go, store, admin, registered, onRegister }: { go: Go; s
             footer={
               <LayoutFooter hasDivider padding={3}>
                 <HStack hAlign="between" vAlign="center">
-                  <Text color="secondary">{need ? `확인 필요 ${need}칸 남음` : "확인 필요 항목 없음"}</Text>
-                  <Button label="전체 확정" isDisabled={!need || rereading} onClick={confirmAll} />
+                  <Text color="secondary">{need ? `확인 필요 ${need}칸 남음${askForm ? " · 위에서 양식이 맞는지 먼저 고르세요" : ""}` : "확인 필요 항목 없음"}</Text>
+                  <Button label="전체 확정" isDisabled={!need || rereading || askForm} onClick={confirmAll} />
                 </HStack>
               </LayoutFooter>
             }
