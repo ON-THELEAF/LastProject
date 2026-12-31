@@ -34,6 +34,7 @@ def process(monkeypatch, forms, name, per_page, pages):
     asked = []
     monkeypatch.setattr(rp, "custom_forms", lambda: forms)
     monkeypatch.setattr(rp, "read_pages", lambda *a: ([Image.new("RGB", (100, 100))] * pages, [LINE] * pages, ["ocr"] * pages))
+    monkeypatch.setattr(rp, "title_state", lambda *a: "same")      # 제목 규칙은 test_title_exact.py에서 본다
     monkeypatch.setattr(rp, "match_form", lambda *a: (name, []))
     monkeypatch.setattr(rp, "ask_doc_type", lambda *a: "모르는 문서")
     monkeypatch.setattr(rp, "with_ocr", lambda q, lines: q)

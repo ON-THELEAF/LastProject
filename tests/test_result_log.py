@@ -17,7 +17,7 @@ from test_browser_save import docs, field, left, site  # noqa: F401
 from test_login_web import ask
 from test_split_reading import GAP, api, as_, read, until  # noqa: F401
 
-LABELS = ["성명", "주소", "직업", "과정명", "기관명", "제출처", "용도", "관계", "비고", "학교", "학과", "전공"]
+LABELS = ["성명", "주소", "직업", "과정명", "기관명", "제출처", "용도", "취미", "비고", "학교", "학과", "전공"]
 FORM = "열두 칸 양식"
 
 

@@ -178,6 +178,7 @@ def register(monkeypatch, tmp_path, fields):
     p = tmp_path / "forms.json"
     p.write_text(json.dumps({"수료증": fields}, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setenv("BD_CUSTOM", str(p))
+    monkeypatch.setattr("Fuc.read_pipeline.read_pipeline.title_state", lambda *a: "same")      # 제목 규칙은 test_title_exact.py에서 본다
 
 
 def run(tmp_path, cert_lines):
@@ -407,6 +408,7 @@ def test_align_failure_sends_a_fields_to_review(tmp_path, monkeypatch, cert_line
     p.write_text(json.dumps({"수료증": {"fields": [{"label": "과정명", "kind": "text", "box": BOX}], "anchors": _ANCH}},
                             ensure_ascii=False), encoding="utf-8")
     monkeypatch.setenv("BD_CUSTOM", str(p))
+    monkeypatch.setattr("Fuc.read_pipeline.read_pipeline.title_state", lambda *a: "same")
     Calls(monkeypatch, {.1: "데이터 분석 실무 과정"})
     f = by_label(run(tmp_path, cert_lines))
     assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "페이지를 서식 자리에 맞추지 못함 — 확인하세요"

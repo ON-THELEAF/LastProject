@@ -194,6 +194,7 @@ def test_auto_turns_on_only_after_the_fifth_document(office, monkeypatch):
     from PIL import Image
     from Fuc.read_pipeline import read_pipeline as rp
     monkeypatch.setattr(rp, "read_pages", lambda *a: ([Image.new("RGB", (100, 100))], [[]], ["ocr"]))
+    monkeypatch.setattr(rp, "title_state", lambda *a: "same")      # 제목 규칙은 test_title_exact.py에서 본다
     monkeypatch.setattr(rp, "match_form", lambda *a: (A, []))
     monkeypatch.setattr(rp, "read_fields", lambda *a: [{"label": "성명", "status": "auto", "reason": ""}])
 

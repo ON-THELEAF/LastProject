@@ -18,6 +18,7 @@ def read(monkeypatch, *pages, form=None, trial=0):
     lines = [[{"text": t, "x0": 0, "y0": 0, "x1": 9, "y1": 9}] if t else [] for t in pages]
     img = Image.new("RGB", (100, 100))
     monkeypatch.setattr(rp, "custom_forms", lambda: {"갑": fm})
+    monkeypatch.setattr(rp, "title_state", lambda *a: "same")      # 제목 규칙은 test_title_exact.py에서 본다
     monkeypatch.setattr(rp, "match_form", lambda *a: ("갑", [("갑", 1.0)]))
     monkeypatch.setattr(rp, "read_pages", lambda *a: ([img] * len(pages), lines, ["ocr"] * len(pages)))
     monkeypatch.setattr(rp, "read_a_field", lambda sp, *a: read_field[sp["key"]])

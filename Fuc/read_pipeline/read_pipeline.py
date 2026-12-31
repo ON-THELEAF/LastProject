@@ -234,6 +234,23 @@ def has_title(title, lines_list):
     return min(row) <= (1 if len(title) <= 6 else 2)
 
 
+def _runs(texts, n=3):
+    """잇닿은 글 n개까지를 붙인 것 모두(둘로 나뉘어 읽힌 제목도 찾게)."""
+    return {"".join(texts[i:j]) for i in range(len(texts)) for j in range(i + 1, min(i + n, len(texts)) + 1)}
+
+
+def title_state(name, fm, lines_list):
+    """자동 확정해도 되는 제목인지(결정 135): "same" 한 글자도 다르지 않음 | "different" | "unknown" 양식의 제목을 모름.
+    제목 앞뒤에 이어 읽힌 글자는 그 서식에 인쇄된 글자일 때만 허용한다('전속'처럼 다른 말이 붙으면 다른 양식)."""
+    title = form_title(name, fm)
+    if not title:
+        return "unknown"
+    printed = {""} | _runs([_letters(w) for w in [a["text"] for a in fm.get("anchors") or []] or fm.get("words") or []])
+    same = any(s[:m.start()] in printed and s[m.end():] in printed for lines in lines_list
+               for s in _runs([_letters(L["text"]) for L in lines]) for m in re.finditer(title, s))
+    return "same" if same else "different"
+
+
 def type_question(names):
     listed = (" 아래 목록 중 하나면 그 이름을 그대로 적고, 목록에 없으면 문서 제목(문서 이름)을 적으세요. "
               if names else " 문서 제목(문서 이름)을 적으세요. ")
@@ -335,6 +352,8 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None
         fm, first, page_of = custom_fields(model, proc, new_name, pages, lines_list, check)
         out = read_new_fields(fm, first, page_of, model, proc, pages, lines_list, check)
     if name:
+        base["form_match"]["title"] = title = title_state(name, forms[name], lines_list)
+        out = [title_review(o, TITLE_REASON.get(title)) for o in out]
         out = apply_trial(forms[name], out)
         if form and not forms[name]["anchors"]:     # 자리를 맞춰 볼 글자가 없으면 직원이 고른 양식이 맞는지 알 수 없다
             out = [flag_review(o, R_CHOSEN) for o in out]
@@ -347,6 +366,7 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None
 
 
 UNNAMED = "이름 없는 문서"
+TITLE_REASON = {"different": "양식 제목이 조금 달라요", "unknown": "양식 제목을 확인할 수 없어요"}
 R_ENGLISH = "영어 문서(아직 측정하지 않음) — 확인하세요"
 R_CHOSEN = "직원이 고른 양식의 자리를 확인할 수 없음 — 확인하세요"
 R_TRIAL = "새 양식 시험 기간(처음 5건) — 확인하세요"
@@ -356,6 +376,13 @@ def is_english(lines):
     """이 쪽에 영문자가 한글보다 많은지(결정 81). 숫자·기호는 세지 않는다. 글자가 없는 쪽은 False."""
     text = "".join(L["text"] for L in lines or [])
     return len(re.findall("[A-Za-z]", text)) > sum(map(is_hangul, text))
+
+
+def title_review(o, reason):
+    """제목이 다른 문서의 칸은 모두 확인 필요로. 앞서 붙은 사유는 뒤에 남긴다."""
+    if not reason:
+        return o
+    return flag_review(o, reason) if o["status"] == "auto" else {**o, "reason": " · ".join(filter(None, (reason, o["reason"])))}
 
 
 def apply_trial(fm, out):

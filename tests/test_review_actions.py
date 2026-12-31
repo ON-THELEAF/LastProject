@@ -111,6 +111,7 @@ def read_with(monkeypatch, anchors, form, aligned=True):
           "fields": {"성명": {"key": "성명", "label": "성명", "kind": "name", "box": {"page": 1, "x0": .1, "y0": .1, "x1": .5, "y1": .2}}}}
     img = Image.new("RGB", (100, 100))
     monkeypatch.setattr(rp, "custom_forms", lambda: {"갑": fm})
+    monkeypatch.setattr(rp, "title_state", lambda *a: "same")      # 제목 규칙은 test_title_exact.py에서 본다
     monkeypatch.setattr(rp, "read_pages", lambda *a: ([img], [[{"text": "김하늘", "x0": 0, "y0": 0, "x1": 9, "y1": 9}]], ["ocr"]))
     monkeypatch.setattr(rp, "read_a_field", lambda *a: {"value": "김하늘", "status": "auto", "reason": "", "checks": {}, "candidates": []})
     monkeypatch.setattr(rp, "find_transform", lambda *a: [[1, 0, 0], [0, 1, 0]] if aligned else None)

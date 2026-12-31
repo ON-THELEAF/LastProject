@@ -25,6 +25,8 @@ R_AMOUNT = "금액 형식이 맞지 않음 — 확인하세요"
 R_CHECK = "번호 검증 숫자가 맞지 않음 — 확인하세요"
 R_NAME = "이름 뒤에 다른 글자가 붙음 — 확인하세요"
 R_ADDR = "주소 숫자가 붙어 있음 — 확인하세요"
+R_ADDR_DOT = "주소에 마침표가 있음 — 확인하세요"
+R_RELATION = "관계를 나타내는 말이 아님 — 확인하세요"
 R_CUT_AMOUNT = "금액 하나가 아님 — 확인하세요"
 R_CUT_DATE = "날짜 하나가 아님 — 확인하세요"
 R_QUOTE = "이름의 따옴표 밖에 글자가 있음 — 확인하세요"
@@ -115,6 +117,13 @@ def is_address(spec):
     return bool(re.search(ADDR_LABEL, spec["label"]))
 
 
+ADDR_ONLINE = re.compile(r"전자우편|메일|홈페이지|누리집|인터넷")      # 마침표가 원래 있는 주소
+# 관계 칸에 적는 말. '차녀'는 '자녀'를 잘못 읽은 값으로도 나와 넣지 않는다(확인 필요로 갈 뿐이다)
+RELATIONS = set("""본인 배우자 남편 아내 처 부 모 부모 아버지 어머니 부친 모친 자 녀 자녀 아들 딸 장남 장녀 차남 형제 자매 형제자매 형 누나 오빠 언니 동생 남동생 여동생
+조부 조모 조부모 할아버지 할머니 외조부 외조모 외조부모 외할아버지 외할머니 손자 손녀 손자녀 외손자 외손녀 며느리 사위 자부 시부 시모 시부모 시아버지 시어머니
+장인 장모 삼촌 숙부 숙모 백부 백모 고모 고모부 이모 이모부 외삼촌 조카 사촌 친척 친족 가족 동거인 후견인 성년후견인 법정대리인 지인 친구 동료 직원""".split())
+
+
 NAME_TAIL = re.compile(r"[가-힣][^가-힣]+$")
 ADDR_STUCK = re.compile(r"[로길]\s*\d{5,}|\d{4,}\s*[동층]")
 
@@ -168,11 +177,15 @@ def single_date(raw):
 
 
 def stuck_problem(spec, value):
-    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76), 정리하다 떨어지는 글자(결정 82·83) 또는 ''. 최종 저장 값으로 보므로 format_problem과 따로 둔다. [전체 확정]·[승인] 경고에도 쓴다(결정 77)."""
+    """이름 뒤에 붙은 글자·주소의 붙은 숫자(결정 76), 주소의 마침표·모르는 관계 낱말(결정 135), 정리하다 떨어지는 글자(결정 82·83) 또는 ''. 최종 저장 값으로 보므로 format_problem과 따로 둔다. [전체 확정]·[승인] 경고에도 쓴다(결정 77)."""
     if spec["kind"] == "name" and NAME_TAIL.search(value.strip()):
         return R_NAME
     if is_address(spec) and ADDR_STUCK.search(value):
         return R_ADDR
+    if is_address(spec) and re.search(r"[.．。]", value) and not ADDR_ONLINE.search(squash(spec["label"])):
+        return R_ADDR_DOT
+    if squash(spec["label"]).endswith("관계") and squash(value) not in {"", "없음"} | RELATIONS:
+        return R_RELATION
     return "" if has_id_format(spec) else cut_problem(spec, value)
 
 

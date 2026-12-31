@@ -69,7 +69,10 @@ def decide(field: dict, value: str, status: str, as_written: bool = False, actio
 
 
 def decide_all(doc: dict) -> dict:
-    """[전체 확정]: 확인 필요 칸을 보이는 값 그대로 확정한 새 문서. value_problem이 있는 칸은 확인 필요로 남긴다(결정 72·77)."""
+    """[전체 확정]: 확인 필요 칸을 보이는 값 그대로 확정한 새 문서. value_problem이 있는 칸은 확인 필요로 남긴다(결정 72·77).
+    제목이 등록 양식과 다른 문서는 직원이 양식이 맞다고 고른 뒤에만(form_ok, 결정 135)."""
+    if (doc.get("form_match") or {}).get("title", "same") != "same" and not doc.get("form_ok"):
+        raise ValueError("이 양식이 맞는지 먼저 고르세요")
     return {**doc, "fields": [decide(f, f["value"], "confirmed", action="전체 확정")
                               if f["status"] == "review" and not value_problem(f, f["value"]) else f for f in doc["fields"]]}
 
