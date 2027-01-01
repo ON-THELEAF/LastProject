@@ -95,7 +95,7 @@ export function DocumentManager({ admin, templates, refresh }: { admin: boolean;
             <HStack hAlign="between" vAlign="center" gap={3}>
               <VStack gap={0.5}>
                 <Heading level={2}>워드 양식</Heading>
-                <Text color="secondary">워드 양식(.docx)을 모아 두는 곳이에요. 문서 만들기는 준비 중이에요.</Text>
+                <Text color="secondary">워드 양식(.docx)을 모아 두는 곳이에요. 문서 만들기에서 골라 써요.</Text>
               </VStack>
               {admin && (
                 <HStack gap={2}>
@@ -170,7 +170,7 @@ export function DocumentManager({ admin, templates, refresh }: { admin: boolean;
         <VStack gap={4}>
           <VStack gap={1}>
             <Heading level={3}>문서 양식 추가</Heading>
-            <Text color="secondary">문서 만들기가 준비되면 이 양식을 쓸 수 있어요. 빈칸은 {"{{이름}}"}처럼 적어 주세요.</Text>
+            <Text color="secondary">추가하면 문서 만들기에서 쓸 수 있어요. 빈칸은 {"{{이름}}"}처럼 적어 주세요.</Text>
           </VStack>
           <FileInput label="워드 양식 파일" isLabelHidden mode="dropzone" isMultiple accept=".docx" value={null} placeholder="워드 양식(.docx)을 끌어다 놓거나 눌러서 고르세요" onChange={(files) => files && addFiles([files].flat())} />
           <HStack hAlign="end">

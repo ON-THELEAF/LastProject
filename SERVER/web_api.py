@@ -29,6 +29,7 @@ from Fuc.redact.redact import check_mask, copy_name, mask_value
 from Fuc.view.view import image_payload
 from DB import accounts, audit, result_log, storage
 from access import caller
+import making
 
 log = logging.getLogger(__name__)
 # resolve: LOCALAPPDATA가 링크로 옮겨진 PC에서 엔진이 돌려주는 실제 경로와 글자가 같게
@@ -65,7 +66,7 @@ DELETED = "결과 삭제"
 IN_USE_SECONDS = accounts.SESSION_SECONDS      # 이 안에 읽거나 연 결과는 화면에 떠 있는 것으로 보고 저절로 지우지 않는다
 OWN = ("result_id", "owner", "read_at")      # 결과 파일에 서버가 적는 것. 화면에는 보내지 않고, 화면이 보낸 것도 쓰지 않는다
 NO_RESULT = "저장된 결과가 없어요 — 목록을 새로 고쳐 주세요"
-AUDIT_KINDS = ("양식", "계정", "결과 값")
+AUDIT_KINDS = ("양식", "계정", "결과 값", "문서 만들기")
 AUDIT_PAGE = 100
 DROPPED = {"type": "dropped"}      # 되돌린 읽기의 소식. 화면은 모르는 종류를 넘긴다
 
@@ -118,6 +119,7 @@ class Api:
         self.blank: dict[int, list] = {}      # 계정마다 마지막으로 올린 빈 서식의 쪽 이미지(상자 제안용, 메모리에만)
         self._forms = threading.Lock()        # 양식은 한 번에 하나만 바꾼다: 기록에 적은 이름과 칸이 실제로 바뀐 것과 같게
         self._saving = threading.Lock()       # 있던 결과 JSON은 한 번에 하나만 읽고 고쳐 쓴다. DB 쓰기보다 먼저 잡는다
+        self.maker = making.Maker(lambda: UPLOADS / "만들기")      # 계정 폴더(숫자)와 겹치지 않는다
         # 켤 때마다 지난번 올린 파일을 지운다: 다시 연 결과는 값과 상태만 보이고 쪽 그림은 없다(결정 146)
         shutil.rmtree(UPLOADS, ignore_errors=True)
 
@@ -148,6 +150,7 @@ class Api:
             if not deleted and accounts.has_session(account_id):
                 return
             self.blank.pop(account_id, None)
+            self.maker.drop(account_id)
             jobs = [j for j in self.queue if j.owner[0] == account_id]
             boxes = [b for k, b in self.inbox.items() if k[0] == account_id]
             folder = self._shelf(account_id)
@@ -350,9 +353,10 @@ class Api:
             self._cancel([j for j in self.queue if j.owner == me])
 
     def _stop_everyone(self) -> None:
-        """프로그램을 닫을 때: 부른 사람 없이 모두의 읽기를 멈춘다."""
+        """프로그램을 닫을 때: 부른 사람 없이 모두의 읽기와 문서 만들기를 멈춘다."""
         with self._turn:
             self._cancel(self.queue)
+        self.maker.stop_all()
 
     def _cancel(self, jobs: list) -> None:
         for job in jobs:
@@ -790,6 +794,49 @@ class Api:
             if d["files"]:
                 self._uploaded(d["files"])
         self.svc.count_trials(docs)
+
+    # ── 문서 만들기(결정 149·150) ──
+    def _make_plan(self, path: str, template: str, sheet: int, header: bool | None, off: list[int] | None) -> tuple[dict, bytes, list[str]]:
+        return making.load(self._uploaded([path])[0], self.svc.template_path(template), sheet, header, off)
+
+    def make_preview(self, path: str, template: str, sheet: int = 0, header: bool | None = None, off: list[int] | None = None) -> dict:
+        """만들기 전에 보일 것: 시트·열·빈칸의 짝, 첫 문서의 글자, 알릴 것. word: 이 PC에서 PDF·PNG로 바꿀 수 있는지, stamp: 만들 때 그대로 보낸다."""
+        plan, form, sheets = self._make_plan(path, template, sheet, header, off)
+        shown = {k: plan[k] for k in ("header", "columns", "count", "map", "notes", "problem")}
+        return {**shown, "sheets": sheets, "sheet": sheet, "paragraphs": making.make_doc.preview(form, [m["value"] for m in plan["map"]]),
+                "word": making.to_pdf.has_word(), "stamp": making.stamp(form)}
+
+    def make_start(self, path: str, template: str, kind: str, stamp: str, sheet: int = 0, header: bool | None = None, off: list[int] | None = None,
+                   force: bool = False) -> str:
+        """만들기를 시작하고 작업 번호를 준다. stamp: make_preview가 준 것. 그사이 양식이 바뀌었으면 만들지 않는다.
+        force: 가려진 번호나 확인 필요가 남은 것을 사용자가 알고도 만든다."""
+        if kind not in making.KINDS:
+            raise ValueError("저장할 형식을 고르세요")
+        if kind != "docx" and not making.to_pdf.has_word():
+            raise ValueError("이 PC에 Word가 없어 DOCX로만 만들 수 있어요")
+        plan, form, _ = self._make_plan(path, template, sheet, header, off)
+        if making.stamp(form) != stamp:
+            raise ValueError("미리 본 뒤에 양식이 바뀌었어요 — 첫 문서를 다시 확인하세요")
+        if plan["problem"]:
+            raise ValueError(plan["problem"])
+        asks = [n["text"] for n in plan["notes"] if n["ask"]]
+        if asks and force is not True:
+            raise ValueError(f"확인할 값이 있어요 — {asks[0]}")
+        return self.maker.start(caller.get().account, plan, form, Path(template).name, kind)
+
+    def make_status(self, id: str) -> dict:
+        job = self.maker.find(_me()[0], id)
+        return {k: getattr(job, k) for k in ("state", "waiting", "made", "total", "failed", "error", "name")}
+
+    def make_file(self, id: str) -> bytes:
+        job = self.maker.find(_me()[0], id)
+        if job.state != "done":
+            raise ValueError("아직 다 만들지 못했어요")
+        return job.data
+
+    def make_drop(self, id: str) -> None:
+        """저장을 끝냈거나 취소했다: 만든 파일을 서버에서 지운다."""
+        self.maker.drop(_me()[0], id)
 
     # ── 문서 관리(양식) ──
     def list_templates(self) -> list[dict]:

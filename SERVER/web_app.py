@@ -30,9 +30,10 @@ MAX_UPLOAD = 50 * 2**20      # 시험 문서 중 가장 큰 PDF 13.6MB, 휴대�
 MAX_JSON = 20 * 2**20      # 화면(api.ts)도 같은 값. 가장 큰 export_file은 쪽 글자 위치를 빼고 보낸다: 합성 200건이 최대 4.8MB(100쪽 빽빽), 빼지 않으면 10쪽×200건 26MB
 MAX_SMALL = 4 * 2**10      # 로그인하지 않은 사람도 보낼 수 있는 기능과 비밀번호를 받는 기능
 TAKES_PASSWORD = ("add_account", "reset_password", "change_password")
-LEAVES_WORK = ("upload", "read_start", "reread")      # 답한 뒤에도 원본이나 읽기가 서버에 남는 기능
+LEAVES_WORK = ("upload", "read_start", "reread", "make_start")      # 답한 뒤에도 원본이나 읽기가 서버에 남는 기능
 NEED_LOGIN = {"error": "로그인이 필요해요", "login": True}      # 401은 실행하지 않았을 때만 준다: 화면이 다시 로그인한 뒤 같은 요청을 다시 보낸다
 TOO_LATE = {"error": "처리하는 사이에 로그인이 끝났어요 — 다시 해 주세요"}
+FILE = "application/octet-stream"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EDGE_PATHS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -132,12 +133,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
-    def _reply(self, body: dict | bytes, code: int = 200) -> None:
-        """bytes면 엑셀 파일 내용, 아니면 JSON."""
+    def _reply(self, body: dict | bytes, code: int = 200, kind: str = XLSX) -> None:
+        """bytes면 파일 내용(kind), 아니면 JSON."""
         is_file = isinstance(body, bytes)
         data = body if is_file else json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", XLSX if is_file else "application/json; charset=utf-8")
+        self.send_header("Content-Type", kind if is_file else "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")       # 개인정보가 브라우저 캐시에 남지 않게
         self.send_header("Content-Length", str(len(data)))
         if self.new_cookie:
@@ -233,6 +234,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if name in LEAVES_WORK and self._logged_out():
                 if name == "upload":
                     Path(result).unlink(missing_ok=True)
+                elif name == "make_start":
+                    self.api.make_drop(result)
                 return self._reply(TOO_LATE)
             answered = True
         except ValueError as err:          # 엔진의 약속: 화면에 그대로 보여 줄 한국어 문구
@@ -249,7 +252,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if jobs and not answered:
                     self.api.take_back(jobs)
                 self.api.settle(jobs)
-        self._reply(result if isinstance(result, bytes) else {"ok": result})
+        self._reply(result if isinstance(result, bytes) else {"ok": result}, kind=FILE if name == "make_file" else XLSX)
 
     # ── 로그인: 쿠키와 요청 주소가 필요해 Api가 아니라 여기서 한다 ──
     def _token(self) -> str:

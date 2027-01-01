@@ -45,7 +45,7 @@ export function Home({ go, route }: { go: Go; route: (files: File[]) => Promise<
             <ClickableCard label="문서 만들기" onClick={() => go("builder")}>
               <VStack gap={1}>
                 <Heading level={3}>문서 만들기</Heading>
-                <Text color="secondary">표 데이터로 워드 양식을 채워요. (준비 중)</Text>
+                <Text color="secondary">표 데이터로 워드 양식을 채워 한 번에 여러 장 만들어요.</Text>
               </VStack>
             </ClickableCard>
           </Grid>

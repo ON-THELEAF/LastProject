@@ -68,4 +68,9 @@ td.open { background: color-mix(in srgb, var(--box-review) 12%, var(--color-back
 .paper { width: 520px; min-height: 650px; margin: 0 auto; padding: 48px 52px; border: 1px solid var(--color-border-emphasized); background: var(--color-background-surface); }
 .paper p { margin: 0 0 22px; font-size: 8px; line-height: 1.8; }
 .paper b { color: var(--color-accent); background: var(--color-accent-muted); }
+/* 문서 만들기: 이름이 다른 줄과 첫 문서 */
+td.differ { background: var(--color-warning-muted); }
+.made { width: auto; max-width: 720px; min-height: 0; margin: 0; padding: 32px; }
+.made p { margin: 0 0 8px; font-size: var(--text-body-size); white-space: pre-wrap; overflow-wrap: anywhere; }
+.made b:empty { display: inline-block; width: 4em; height: 1.2em; vertical-align: text-bottom; }
 .zoom { width: 44px; text-align: center; }

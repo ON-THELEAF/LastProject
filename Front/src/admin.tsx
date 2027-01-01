@@ -365,7 +365,7 @@ export function AuditLog({ own }: { own?: boolean } = {}) {
         <VStack gap={4}>
           <VStack gap={1}>
             <Heading level={2}>변경 기록</Heading>
-            <Text color="secondary">{own ? "내가 확정하거나 고친 결과 값의 기록이에요." : "양식, 계정, 결과 값을 누가 언제 바꿨는지 보여요."} 기록은 고치거나 지울 수 없어요.</Text>
+            <Text color="secondary">{own ? "내가 확정하거나 고친 결과 값의 기록이에요." : "양식, 계정, 결과 값을 누가 언제 바꿨는지, 문서를 몇 장 만들었는지 보여요."} 기록은 고치거나 지울 수 없어요.</Text>
           </VStack>
           <div onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT" && search()}>
             <VStack gap={3}>
@@ -373,7 +373,7 @@ export function AuditLog({ own }: { own?: boolean } = {}) {
                 <DateInput label="시작 날짜" width={190} hasClear value={draft.start} onChange={(start) => edit({ start })} />
                 <DateInput label="끝 날짜" width={190} hasClear value={draft.end} onChange={(end) => edit({ end })} />
                 {!own && <Selector label="사용자" width={220} hasClear placeholder="모두" options={people.map((p) => ({ value: p.login_id, label: personText(p) }))} value={draft.account} onChange={(account) => edit({ account })} />}
-                {!own && <Selector label="종류" width={150} hasClear placeholder="모두" options={["양식", "계정", "결과 값"]} value={draft.kind} onChange={(kind) => edit({ kind })} />}
+                {!own && <Selector label="종류" width={150} hasClear placeholder="모두" options={["양식", "계정", "결과 값", "문서 만들기"]} value={draft.kind} onChange={(kind) => edit({ kind })} />}
                 <Button label="검색" variant="primary" onClick={search} />
               </HStack>
               <HStack gap={2} wrap="wrap">

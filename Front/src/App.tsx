@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { Button } from "@astryxdesign/core/Button";
-import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
@@ -17,6 +16,7 @@ import { ExportPage } from "./export";
 import { FormList } from "./forms";
 import { Home } from "./home";
 import type { User } from "./login";
+import { Maker, useMaker } from "./make";
 import { Pick } from "./pick";
 import { Reader } from "./read";
 import { Register } from "./register";
@@ -40,6 +40,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   const [templates, setTemplates] = useState<Template[]>([]);
   const [server, setServer] = useState<ServerStatus | null>(null); // null = 연결 안 됨
   const store = useReaderStore();
+  const maker = useMaker();
 
   const refreshTemplates = useCallback(async () => {
     const list = await call<Template[]>("list_templates");
@@ -68,7 +69,10 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   // 홈에 놓은 파일: 데이터 파일은 문서 만들기, 나머지는 문서 읽기(FEAT-002)
   const route = async (files: File[]) => {
     const data = files.filter((f) => DATA_EXT.test(f.name));
-    if (data.length === files.length) return setScreen("builder");
+    if (data.length === files.length) {
+      void maker.addFile(files);
+      return setScreen("builder");
+    }
     if (data.length) return "읽을 문서와 데이터 파일이 섞여 있어요. 한 종류만 골라 다시 넣어 주세요.";
     await store.addFiles(files);
     setScreen("reader");
@@ -87,7 +91,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   const go = (s: Screen) => (dirty.current ? setLeaving(s) : show(s));
   // 새로 고침하거나 창을 닫으면 읽던 문서와 쪽 그림이 사라진다: 먼저 묻는다
   const hasWork = useRef(false);
-  hasWork.current = store.reading || store.docs.length + store.toPick.length > 0;
+  hasWork.current = store.reading || store.docs.length + store.toPick.length > 0 || !!maker.job;
   useEffect(() => {
     const ask = (e: BeforeUnloadEvent) => (dirty.current || hasWork.current) && e.preventDefault();
     window.addEventListener("beforeunload", ask);
@@ -214,7 +218,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
         description={
           unsaved
             ? `${unsaved}. 지금 로그아웃하면 마지막에 확인한 값이 저장되지 않아요. [취소]를 누르고 다시 로그아웃하면 한 번 더 저장해요.`
-            : "올린 파일과 등록하던 양식이 사라져요. 읽거나 올리는 중인 파일은 멈춰요. 이미 읽은 문서는 보관 기간 동안 문서 읽기의 '저장된 결과'에서 다시 열 수 있지만 쪽 그림은 남지 않아요."
+            : "올린 파일과 등록하던 양식, 저장하지 않은 만든 문서가 사라져요. 읽거나 올리는 중인 파일은 멈춰요. 이미 읽은 문서는 보관 기간 동안 문서 읽기의 '저장된 결과'에서 다시 열 수 있지만 쪽 그림은 남지 않아요."
         }
         actionLabel={unsaved ? "저장하지 않고 로그아웃" : "로그아웃"}
         cancelLabel="취소"
@@ -222,10 +226,14 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
         onAction={logout}
       />
       {screen === "builder" && (
-        <EmptyState
-          title="문서 만들기는 준비 중이에요"
-          description="데이터로 워드 양식을 채우는 기능은 다음 버전에서 쓸 수 있어요."
-          actions={<Button label="문서 읽기로 가기" variant="primary" onClick={() => go("reader")} />}
+        <Maker
+          maker={maker}
+          templates={templates}
+          admin={admin}
+          onForms={() => {
+            setShelf("word");
+            go("documents");
+          }}
         />
       )}
     </AppShell>

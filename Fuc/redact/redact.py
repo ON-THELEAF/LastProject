@@ -7,6 +7,7 @@ src/redact-rules.ts 를 참고해 다시 썼다(코드를 옮기지 않음): '�
 가린 사본은 pypdfium2(Apache-2.0)로 쪽을 그림으로 만들고 Pillow로 칠한 뒤 그림만 담은 PDF로 묶는다(PyMuPDF는 쓰지 않음)."""
 import io
 import re
+import threading
 from pathlib import Path
 
 DEFAULT_MASK = {"rrn": True, "phone": False, "account": False}    # SPEC-018 기본값
@@ -118,14 +119,18 @@ def mask_value(field, opts):
     return mask_text(value, opts, label)[0]
 
 
+_PDFIUM = threading.Lock()      # pdfium은 한 번에 한 곳에서만 쓸 수 있다
+
+
 def pdf_images(src):
     """PDF(경로나 내용) → 쪽 그림(150dpi)."""
     import pypdfium2 as pdfium
-    pdf = pdfium.PdfDocument(src)
-    try:
-        return [pdf[i].render(scale=DPI / 72).to_pil().convert("RGB") for i in range(len(pdf))]
-    finally:
-        pdf.close()
+    with _PDFIUM:
+        pdf = pdfium.PdfDocument(src)
+        try:
+            return [pdf[i].render(scale=DPI / 72).to_pil().convert("RGB") for i in range(len(pdf))]
+        finally:
+            pdf.close()
 
 
 def _page_images(paths):

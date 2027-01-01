@@ -298,7 +298,7 @@ class DesktopService:
     def template_path(self, template_id: str) -> Path:
         p = Path(template_id)
         if p.parent != bd.forms_dir() or p.suffix.lower() != ".docx":    # 양식 폴더 밖의 파일은 지우지 않는다
-            raise ValueError(f"양식 폴더의 워드 양식만 지울 수 있어요 — {p.name}")
+            raise ValueError(f"양식 폴더의 워드 양식만 쓸 수 있어요 — {p.name}")
         return p
 
     def remove_template(self, template_id: str) -> None:

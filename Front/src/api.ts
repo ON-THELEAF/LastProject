@@ -44,8 +44,6 @@ export type Template = {
   modified: number;
 };
 
-export type MakeDoc = { name: string; values: Record<string, string>; notes?: unknown };
-
 export type Uploaded = { name: string; path: string };
 
 // 화면을 열 때(새로 고침 포함) 한 번 정한다. 서버가 읽기 소식과 취소를 이 번호로 나눈다
@@ -188,17 +186,6 @@ export async function upload(files: File[]): Promise<Uploaded[]> {
   ).finally(() => from === WINDOW && uploading--);
 }
 
-export function pickFiles(accept: string, multiple = true): Promise<File[]> {
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = accept;
-    input.multiple = multiple;
-    input.onchange = () => resolve(Array.from(input.files ?? []));
-    input.click();
-  });
-}
-
 export function report(err: unknown) {
   alert(err instanceof Error ? err.message : String(err));
 }
@@ -212,8 +199,7 @@ export const STATUS_LABEL: Record<Status, string> = {
 
 export const READ_EXT = /\.(pdf|png|jpe?g)$/i;
 export const DOCX_REJECT = "이 파일은 읽을 수 없어요. Word에서 PDF로 저장한 뒤 넣어 주세요.";
-export const DATA_EXT = /\.(csv|txt|xlsx|json)$/i;
-export const stem = (path: string) => path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
+export const DATA_EXT = /\.(csv|txt|xlsx)$/i;
 export const reviewCount = (doc: Doc) => doc.fields.filter((f) => f.status === "review").length;
 
 // 양식이 맞는지 직원이 아직 고르지 않은 문서. 서버(export.decide_all)도 같은 조건으로 [전체 확정]을 막는다

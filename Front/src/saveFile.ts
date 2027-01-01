@@ -1,9 +1,12 @@
-// 받아 둔 엑셀이나 가린 사본(PDF)을 직원의 브라우저에서 저장한다(결정 89)
+// 받아 둔 엑셀, 가린 사본(PDF), 만든 문서를 직원의 브라우저에서 저장한다(결정 89)
 type Picker = (options: object) => Promise<FileSystemFileHandle>; // TypeScript 기본 타입에 아직 없다
 
 const TYPES = {
   xlsx: { description: "엑셀 파일", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } },
   pdf: { description: "PDF 파일", accept: { "application/pdf": [".pdf"] } },
+  docx: { description: "워드 문서", accept: { "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"] } },
+  png: { description: "PNG 그림", accept: { "image/png": [".png"] } },
+  zip: { description: "압축 파일", accept: { "application/zip": [".zip"] } },
 };
 const isError = (err: unknown, name: string) => err instanceof DOMException && err.name === name;
 
@@ -14,7 +17,7 @@ export async function saveFile(file: Blob, name: string, check: () => void): Pro
   const picker = (window as { showSaveFilePicker?: Picker }).showSaveFilePicker;
   let handle: FileSystemFileHandle | undefined;
   try {
-    handle = await picker?.({ suggestedName: name, types: [TYPES[name.endsWith(".pdf") ? "pdf" : "xlsx"]] });
+    handle = await picker?.({ suggestedName: name, types: [TYPES[name.split(".").pop() as keyof typeof TYPES]] });
   } catch (err) {
     if (isError(err, "AbortError")) return null;
     // SecurityError: 받는 데 오래 걸려 "방금 누름"이 끝났다 → 다운로드로 저장한다

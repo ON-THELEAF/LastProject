@@ -194,7 +194,22 @@ svc = DesktopService(models)
 
 ## 4. 문서 관리 (워드 양식, 모델 필요 없음)
 
-> 문서 만들기(데이터 → 워드 양식 채우기)는 2026-11-25에 엔진·서버에서 지웠어요. `preview_data`·`prepare_make`·`preview_make`·`made_paths`·`submit_make`·`convert_made`와 웹 API `preview_data`·`prepare_make`·`make`·`convert`는 이제 없어요. 화면의 만들기 메뉴(`Front/src/make.tsx`)는 화면 담당이 정리해 주세요.
+### 문서 만들기 (웹 API, 결정 149·150)
+
+| 함수 | 하는 일 |
+|---|---|
+| `make_preview(path, template, sheet=0, header=None, off=None)` | 첫 문서 미리보기. `header`(첫 줄이 제목인지)와 `off`(뺄 열 번호)는 비우면 서버가 정해요. `{"header", "columns": [{"index","name","on"}], "count", "map": [{"slot","column","index","value","same"}], "notes": [{"kind","count","ask","text"}], "problem", "sheets", "sheet", "paragraphs", "word", "stamp"}` |
+| `make_start(path, template, kind, stamp, sheet, header, off, force)` | 만들기 시작 → 작업 번호. `kind`는 `docx`·`pdf`·`png`. `stamp`는 미리보기에서 받은 값(그사이 양식이 바뀌면 거절). `ask` 알림이 있으면 `force=True`일 때만 만들어요 |
+| `make_status(id)` | `{"state": working·done·failed, "waiting", "made", "total", "failed": [{"n","reason"}], "error", "name"}` |
+| `make_file(id)` | 만든 파일(여러 개면 ZIP) |
+| `make_drop(id)` | 취소하거나 지우기. 저장이 끝나면 꼭 부르세요 |
+
+- `same`: `true` 이름 같음, `false` 다름(노란 줄과 글자로 알려요), `null` 견줄 이름 없음.
+- 만든 파일은 서버 메모리에만 있고 만든 사람만 받아요. 저장하지 않으면 1시간 뒤, 로그아웃할 때, 새로 만들 때 지워요.
+- 변경 기록에는 누가·언제·몇 장만 적고, 관리자만 봐요.
+- Word 변환은 한 번에 한 건씩이에요. 한 건이 60초 넘게 멈추면 우리가 켠 Word만 끝내고 다음으로 가요.
+
+### 워드 양식 관리
 
 | 함수 | 하는 일 |
 |---|---|

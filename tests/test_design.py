@@ -15,5 +15,5 @@ def test_design_table_matches_theme():
 
 
 def test_no_color_values_outside_theme():
-    screens = [p for p in (ROOT / "Front/src").glob("*.tsx") if p.name != "make.tsx"] + [ROOT / "Front/src/index.css"]
+    screens = [p for p in (ROOT / "Front/src").glob("*.tsx")] + [ROOT / "Front/src/index.css"]
     assert not [(p.name, m) for p in screens for m in re.findall(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b|rgba?\(", p.read_text(encoding="utf-8"))]
