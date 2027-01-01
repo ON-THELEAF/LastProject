@@ -34,8 +34,9 @@ def _custom_raw(strict=False):
 
 
 def _entry(v):
-    """저장된 양식 하나 → (칸 목록, 서식 인쇄 글자, 인쇄 글자 위치). 옛 형식(칸 목록만)은 글자 없음."""
-    return (list(v), [], []) if isinstance(v, list) else (list(v["fields"]), list(v.get("words") or []), list(v.get("anchors") or []))
+    """저장된 양식 하나 → (칸 목록, 서식 인쇄 글자, 인쇄 글자 위치, 제목). 옛 형식(칸 목록만)은 글자 없음."""
+    return (list(v), [], [], "") if isinstance(v, list) else (
+        list(v["fields"]), list(v.get("words") or []), list(v.get("anchors") or []), str(v.get("title") or ""))
 
 
 def custom_types():
@@ -50,12 +51,13 @@ def custom_forms():
             for k, v in _custom_raw().items()}
 
 
-def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=None, anchors=None, trial=False):
+def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=None, anchors=None, trial=False, title=""):
     """새 문서 종류와 사용자가 확정한 칸 이름들을 저장한다(다음에 같은 종류가 오면 이 칸들을 읽음).
     kinds: 칸 이름 → 칸 종류(date·amount·name 등). 없는 칸은 이름으로 짐작해 함께 저장한다.
     boxes: 칸 이름 → 칸 상자(valid_box 모양). 틀린 상자가 있으면 저장하지 않고 어느 칸인지 알린다.
     words: 빈 서식에 인쇄된 글자(양식 판별용). printed: 칸 이름 → 상자 안 인쇄 글자 목록(값에서 뺀다).
     anchors: [{"text", "page", "x", "y"}] 빈 서식 인쇄 글자의 가운데(쪽 비율) — 스캔 페이지를 서식 자리에 맞출 때 쓴다.
+    title: 문서에 인쇄된 제목(결정 143). 비었으면 저장하지 않는다.
     trial: 한 번 읽은 문서로 등록한 양식(SPEC-020) — 처음 TRIAL_DOCS건은 자동 확정하지 않는다."""
     name = (name or "").strip()
     labels = [str(x).strip() for x in labels if str(x).strip()]
@@ -78,7 +80,7 @@ def save_custom_type(name, labels, kinds=None, boxes=None, words=None, printed=N
         fields = [{"label": lab, "kind": field_kind(lab, kinds.get(lab)), **({"box": boxes[lab]} if lab in boxes else {}),
                    **({"printed": list(printed[lab])} if printed.get(lab) else {})} for lab in labels]
         words = [str(w) for w in words or [] if str(w).strip()]
-        entry = {"fields": fields, "words": words, **({"anchors": list(anchors)} if anchors else {}),
+        entry = {"fields": fields, "words": words, **({"anchors": list(anchors)} if anchors else {}), **({"title": title} if title else {}),
                  **({"trial_left": TRIAL_DOCS} if trial else {})}
         _write({**current, name: entry if words or anchors or trial else fields})
     return custom_types()

@@ -61,7 +61,7 @@ def find_transform(lines, anchors, page, size):
         keep = [p for p, e in zip(pairs, err) if e <= tol]
         if len(keep) == len(pairs):
             scale = np.hypot(m[0], m[1])
-            return m if 0.9 < scale < 1.1 else None
+            return m if 0.9 <= scale <= 1.05 else None      # 결정 141: 90~105%만
         pairs = keep
     return None
 

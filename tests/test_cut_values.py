@@ -39,7 +39,7 @@ def test_cut_value_is_review_and_keeps_what_was_read(kind, raw):
     ("date", "2026-12-26 토요일", "2026-12-26"), ("date", "2026-12-26 14:30", "2026-12-26"), ("date", "2026년 12월 26일 오후 2시 30분", "2026-12-26"),
     ("date", "_2025_년_6_월_9_일", "2025-06-09"), ("date", "March 12, 2025", "2025-03-12"), ("date", "12th March 2025", "2025-03-12"),
     ("name", "김하늘", "김하늘"), ("name", "성명: 김하늘", "김하늘"), ("name", "김하늘 (인)", "김하늘"), ("name", '성명: "김하늘"', "김하늘"), ("name", "'김하늘' (인)", "김하늘"),
-    ("person", "Kim Haneul (F)", "Kim Haneul"), ("text", "답: 가나다", "가나다"),
+    ("person", "김하늘 (F)", "김하늘"), ("text", "답: 가나다", "가나다"),
     ("flag", "있음", "있음"), ("flag", "있음.", "있음")])
 def test_intended_cleaning_stays_auto(kind, raw, value):
     r = judge(kind, raw)

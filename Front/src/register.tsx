@@ -20,7 +20,7 @@ import { merge, type Box } from "./box";
 import { BoxCanvas, type Row } from "./boxes";
 
 type Anchor = { text: string; page: number; x: number; y: number };
-type Texts = { texts: string[]; printed: Record<string, string[]> };
+type Texts = { texts: string[]; printed: Record<string, string[]>; title: string };
 type Proposal = { name: string; fields: Omit<Row, "id">[]; anchors: Anchor[] };
 
 const AUTO = "auto"; // 종류를 고르지 않으면 서버가 칸 이름으로 정한다
@@ -55,6 +55,7 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<number | null>(null);
   const [texts, setTexts] = useState<Texts | null>(null); // 있으면 글자 목록 단계
+  const [title, setTitle] = useState(""); // 문서에 인쇄된 제목. 비우면 그 양식은 자동 확정이 없다
   const [removed, setRemoved] = useState<string[]>([]);
   const [checked, setChecked] = useState(false);
   const [error, setError] = useState("");
@@ -154,12 +155,14 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
   const fields = rows.map(({ label, kind, box }) => ({ label, kind, box }));
   const toTexts = () =>
     run(async () => {
-      setTexts(await call<Texts>("form_texts", { fields, anchors }));
+      const next = await call<Texts>("form_texts", { fields, anchors, name });
+      setTexts(next);
+      setTitle((typed) => typed || next.title);
       setChecked(false); // 상자를 고치면 목록이 달라지므로 다시 확인받는다
     });
   const save = () =>
     run(async () => {
-      await call("register_form", { name, fields, anchors, remove: removed });
+      await call("register_form", { name, fields, anchors, remove: removed, title });
       onDirty(false);
       onSaved();
       setDone(name.trim());
@@ -263,7 +266,7 @@ export function Register({ doc, docPages, onDirty, onExit, onSaved, onForms }: {
       content={
         texts ? (
           <LayoutContent key="texts" padding={4} label="저장할 글자">
-            <TextStep texts={texts} removed={removed} onRemoved={(next) => { setRemoved(next); setChecked(false); onDirty(true); }} fromDoc={!!doc} />
+            <TextStep texts={texts} title={title} onTitle={(next) => { setTitle(next); onDirty(true); }} removed={removed} onRemoved={(next) => { setRemoved(next); setChecked(false); onDirty(true); }} fromDoc={!!doc} />
           </LayoutContent>
         ) : (
           <LayoutContent key="boxes" padding={3} label="서식 쪽 이미지">
@@ -368,13 +371,22 @@ function RowCard({ row, onPatch, onRemove }: { row: Row; onPatch: (part: Partial
 }
 
 // 양식 파일에 남을 글자를 모두 보여 주고 뺀다(결정 93). 목록은 서버가 저장할 것과 같다
-function TextStep({ texts, removed, onRemoved, fromDoc }: { texts: Texts; removed: string[]; onRemoved: (next: string[]) => void; fromDoc: boolean }) {
+function TextStep({ texts, title, onTitle, removed, onRemoved, fromDoc }: { texts: Texts; title: string; onTitle: (next: string) => void; removed: string[]; onRemoved: (next: string[]) => void; fromDoc: boolean }) {
   const inBox = new Set(Object.values(texts.printed).flat());
   const item = (t: string) => (
     <CheckboxInput key={t} label={t} value={!removed.includes(t)} onChange={(on) => onRemoved(on ? removed.filter((x) => x !== t) : [...removed, t])} />
   );
   return (
     <VStack gap={4}>
+      {!title.trim() && (
+        <Banner
+          status="warning"
+          title="양식의 제목을 찾지 못했어요"
+          description="문서에 인쇄된 제목을 아래에 그대로 적으세요. 비워 두면 이 양식의 문서는 모든 칸이 늘 확인 필요로 나와요."
+        />
+      )}
+      <TextInput label="문서에 인쇄된 제목" value={title} onChange={onTitle} placeholder="예: 위임장" width={480} />
+      <Text color="secondary">이 제목이 똑같이 읽힌 문서만 자동 확정해요. 문서의 제목과 다르면 고치세요. 띄어쓰기는 달라도 돼요.</Text>
       <Banner
         status={fromDoc ? "warning" : "info"}
         title={fromDoc ? "이름·주소 같은 값이 있으면 빼세요" : "양식 파일에 저장할 글자예요"}

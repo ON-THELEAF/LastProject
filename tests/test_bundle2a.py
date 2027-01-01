@@ -167,6 +167,7 @@ class Calls:
                 return "수료증"
             return f
         monkeypatch.setattr(rp, "read_box_info", read_box_info)
+        monkeypatch.setattr(rp, "find_transform", lambda *a: (1, 0, 0, 0))      # 자리 맞추기는 test_paper_size.py에서 본다
         for n in ("ask", "zoom_raw", "joint_answers"):
             monkeypatch.setattr(rp, n, qwen(n))
 
@@ -410,6 +411,7 @@ def test_align_failure_sends_a_fields_to_review(tmp_path, monkeypatch, cert_line
     monkeypatch.setenv("BD_CUSTOM", str(p))
     monkeypatch.setattr("Fuc.read_pipeline.read_pipeline.title_state", lambda *a: "same")
     Calls(monkeypatch, {.1: "데이터 분석 실무 과정"})
+    monkeypatch.setattr(rp, "find_transform", find_transform)
     f = by_label(run(tmp_path, cert_lines))
     assert f["과정명"]["status"] == "review" and f["과정명"]["reason"] == "페이지를 서식 자리에 맞추지 못함 — 확인하세요"
 

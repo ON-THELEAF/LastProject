@@ -183,7 +183,7 @@ def test_preview_is_exactly_what_is_saved(api, remove):
     guide = [a(f"안내 {i}번", .1, .1 * i, 2) for i in range(9)]
     fields, anchors = [field(box=BOX), field("생년월일")], [*TITLE, a("접수번호", .1, .9), *guide, SIGN, SIGN]
     seen = api.form_texts(fields, anchors)
-    assert seen == {"texts": [x["text"] for x in [*TITLE, a("접수번호", .1, .9), SIGN]], "printed": {"성명": ["(서명 또는 인)", "(서명 또는 인)"]}}
+    assert seen == {"texts": [x["text"] for x in [*TITLE, a("접수번호", .1, .9), SIGN]], "printed": {"성명": ["(서명 또는 인)", "(서명 또는 인)"]}, "title": ""}
     api.register_form("위임장", fields, anchors, remove)
     assert saved()["words"] == [t for t in seen["texts"] if t not in remove]
     assert saved()["fields"][0]["printed"] == seen["printed"]["성명"]

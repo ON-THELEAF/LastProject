@@ -453,8 +453,8 @@ class Api:
     def propose_form(self, doc: dict) -> dict:
         return self.svc.propose_form(doc)
 
-    def form_texts(self, fields: list[dict], anchors: list[dict]) -> dict:
-        return self.svc.form_texts(fields, anchors)
+    def form_texts(self, fields: list[dict], anchors: list[dict], name: str = "") -> dict:
+        return self.svc.form_texts(fields, anchors, name=name)
 
     def form_list(self) -> list[dict]:
         return self.svc.form_list()
@@ -484,10 +484,10 @@ class Api:
                 entry = self.svc.delete_custom_type(name)
                 undo.append(lambda: storage.restore_custom_type(name, entry))
 
-    def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
+    def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = (), title: str = "") -> dict:
         name = (name or "").strip()
         with self._forms, self._form_change("읽기 양식 등록", name, after=_form_text(fields)) as undo:
-            types = self.svc.register_form(name, fields, anchors, remove)
+            types = self.svc.register_form(name, fields, anchors, remove, title)
             undo.append(lambda: storage.delete_custom_type(name))
             return types
 

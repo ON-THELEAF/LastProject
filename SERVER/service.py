@@ -157,10 +157,10 @@ class DesktopService:
         """사용자가 확정한 새 문서 종류: {종류 이름: [칸 이름]}."""
         return bd.custom_types()
 
-    def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = ()) -> dict:
+    def register_form(self, name: str, fields: list[dict], anchors: list[dict], remove: list[str] = (), title: str = "") -> dict:
         """새 양식 등록(결정 93). 빈 서식(blank_form)이나 등록 제안(propose_form)의 anchors를 받는다. 늘 시험 기간으로 시작한다."""
         try:
-            return forms.register_form(name, fields, anchors, remove)
+            return forms.register_form(name, fields, anchors, remove, title)
         except OSError as err:
             raise ValueError(f"양식을 저장할 수 없음 — {bd.custom_path()} ({err.strerror or err})") from err
 

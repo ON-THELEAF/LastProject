@@ -205,17 +205,19 @@ TITLE_LIKE = 0.5        # 인쇄 글자가 양식 이름과 이만큼 닮아야 
 TITLE_GENERIC = {"신청서", "신고서", "청구서", "확인서", "증명서", "동의서", "위임장", "통지서"}      # 어느 서식에나 있는 말
 
 
-def _letters(s):
+def letters(s):
     """제목 비교용: 글자·숫자만(괄호·가운뎃점·띄어쓰기는 OCR마다 다르다)."""
     return re.sub(r"[^0-9A-Za-z가-힣]", "", str(s))
 
 
 def form_title(name, fm):
-    """양식의 제목(글자만) 또는 None. 1쪽 위쪽 인쇄 글자(둘로 나뉜 제목은 이어서) 중 '서·장·증'으로 끝나거나 양식 이름이 든 것에서
+    """양식의 제목(글자만) 또는 None. 양식 정보에 저장한 제목(결정 143)이 있으면 그것, 없으면 1쪽 위쪽 인쇄 글자(둘로 나뉜 제목은 이어서) 중 '서·장·증'으로 끝나거나 양식 이름이 든 것에서
     이름과 가장 닮은 것. 없으면 None — 제목을 모르는 양식은 낱말 점수만으로 판별한다."""
-    name = _letters(name)
+    if fm.get("title"):
+        return letters(fm["title"])
+    name = letters(name)
     top = [a["text"] for a in fm.get("anchors") or [] if a.get("page", 1) == 1 and a.get("y", 0) < 0.35] or list(fm.get("words") or [])
-    top = [_letters(t) for t in top]
+    top = [letters(t) for t in top]
     cands = [c for c in top + [a + b for a, b in zip(top, top[1:])]
              if 3 <= len(c) <= 40 and c not in TITLE_GENERIC and (name in c or c.endswith(("서", "장", "증")))]
     like = lambda c: (name in c, difflib.SequenceMatcher(None, name, c, autojunk=False).ratio())
@@ -225,7 +227,7 @@ def form_title(name, fm):
 
 def has_title(title, lines_list):
     """쪽 글자 어딘가에 제목이 있는가. 글자 한두 개를 잘못 읽은 것은 같은 제목으로 본다(짧은 제목은 한 개)."""
-    text = _letters(" ".join(L["text"] for lines in lines_list for L in lines))
+    text = letters(" ".join(L["text"] for lines in lines_list for L in lines))
     row = [0] * (len(text) + 1)       # 편집 거리(제목 전체 ↔ 글의 아무 조각)
     for i, t in enumerate(title, 1):
         prev, row = row, [i]
@@ -245,9 +247,9 @@ def title_state(name, fm, lines_list):
     title = form_title(name, fm)
     if not title:
         return "unknown"
-    printed = {""} | _runs([_letters(w) for w in [a["text"] for a in fm.get("anchors") or []] or fm.get("words") or []])
+    printed = {""} | _runs([letters(w) for w in [a["text"] for a in fm.get("anchors") or []] or fm.get("words") or []])
     same = any(s[:m.start()] in printed and s[m.end():] in printed for lines in lines_list
-               for s in _runs([_letters(L["text"]) for L in lines]) for m in re.finditer(title, s))
+               for s in _runs([letters(L["text"]) for L in lines]) for m in re.finditer(title, s))
     return "same" if same else "different"
 
 
@@ -355,8 +357,6 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None
         base["form_match"]["title"] = title = title_state(name, forms[name], lines_list)
         out = [title_review(o, TITLE_REASON.get(title)) for o in out]
         out = apply_trial(forms[name], out)
-        if form and not forms[name]["anchors"]:     # 자리를 맞춰 볼 글자가 없으면 직원이 고른 양식이 맞는지 알 수 없다
-            out = [flag_review(o, R_CHOSEN) for o in out]
     if any(map(is_english, lines_list)):
         out = [flag_review(o, R_ENGLISH) for o in out]
     n_rev = sum(o["status"] == "review" for o in out)
@@ -368,7 +368,6 @@ def process_document(paths, model, proc, ocr, deskew=False, stop=None, form=None
 UNNAMED = "이름 없는 문서"
 TITLE_REASON = {"different": "양식 제목이 조금 달라요", "unknown": "양식 제목을 확인할 수 없어요"}
 R_ENGLISH = "영어 문서(아직 측정하지 않음) — 확인하세요"
-R_CHOSEN = "직원이 고른 양식의 자리를 확인할 수 없음 — 확인하세요"
 R_TRIAL = "새 양식 시험 기간(처음 5건) — 확인하세요"
 
 
@@ -461,9 +460,7 @@ def read_fields(fm, model, proc, ocr, pages, lines_list, check):
 
 def align_page(fm, img, lines, page):
     """A경로 칸을 자르기 전에 페이지를 등록 서식 자리에 맞춘다 → (읽을 이미지, 변환 또는 None, 정렬 실패 여부).
-    인쇄 글자 위치가 저장되지 않은 옛 양식은 그대로 읽는다."""
-    if not fm.get("anchors"):
-        return img, None, False
+    인쇄 글자 위치가 저장되지 않은 양식도 맞출 수 없으므로 실패다(결정 141)."""
     m = find_transform(lines, fm["anchors"], page, img.size)
     return (img, None, True) if m is None else (warp(img, m), m, False)
 

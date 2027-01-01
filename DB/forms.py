@@ -48,8 +48,8 @@ def valid_box(box):
     return {"page": box["page"], **dict(zip(("x0", "y0", "x1", "y1"), xy))}
 
 
-def custom_form(name, fields, words=None, anchors=None):
-    """사용자 양식 하나. fields: [{"label", "kind"?, "box"?, "printed"?}] 또는 칸 이름 목록(옛 형식). words: 서식 인쇄 글자."""
+def custom_form(name, fields, words=None, anchors=None, title=""):
+    """사용자 양식 하나. fields: [{"label", "kind"?, "box"?, "printed"?}] 또는 칸 이름 목록(옛 형식). words: 서식 인쇄 글자. title: 문서에 인쇄된 제목(없으면 "")."""
     out = {}
     for f in fields:
         label = (f.get("label") if isinstance(f, dict) else str(f)).strip()
@@ -63,7 +63,7 @@ def custom_form(name, fields, words=None, anchors=None):
             out[label]["printed"] = [str(x) for x in printed if str(x).strip()]
         if kind == "flag":      # 기본 양식처럼 있음/없음을 확인할 낱말('주차 여부' → '주차')
             out[label]["flag_word"] = re.sub(r"\s|(유무|여부)$", "", label)
-    return {"id": "custom", "name": name, "words": [str(w) for w in words or [] if str(w).strip()],
+    return {"id": "custom", "name": name, "title": title, "words": [str(w) for w in words or [] if str(w).strip()],
             "anchors": [a for a in anchors or [] if isinstance(a, dict) and {"text", "x", "y"} <= a.keys()], "fields": out, "rules": []}
 
 
@@ -125,31 +125,45 @@ def _kept(fields, anchors, remove=()):
             if a["text"].strip() not in gone and (not used or a["page"] in used)]
 
 
-def form_texts(fields, anchors, remove=()):
-    """양식 파일에 저장될 글자 {"texts": 판별·자리 맞추기 글자, "printed": {칸 이름: 상자 안 글자(읽은 값에서 뺀다)}}.
+def form_texts(fields, anchors, remove=(), name=""):
+    """양식 파일에 저장될 글자 {"texts": 판별·자리 맞추기 글자, "printed": {칸 이름: 상자 안 글자(읽은 값에서 뺀다)},
+    "title": 양식 이름(name)으로 찾은 인쇄된 제목. 못 찾으면 ""(결정 143)}.
     값이 섞여 있으면 화면에서 골라 빼야 한다. register_form이 이 결과를 그대로 저장한다."""
     kept = _kept(fields, anchors, remove)
     boxes = {f["label"].strip(): valid_box(f.get("box")) for f in fields}
     found = {k: [a["text"] for a in kept if _in_box(a, b)] for k, b in boxes.items() if b}
-    return {"texts": list(dict.fromkeys(a["text"] for a in kept)), "printed": {k: v for k, v in found.items() if v}}
+    return {"texts": list(dict.fromkeys(a["text"] for a in kept)), "printed": {k: v for k, v in found.items() if v},
+            "title": name.strip() and rp.form_title(name, {"anchors": kept}) or ""}
 
 
-def register_form(name, fields, anchors, remove=()):
+def _made_of(title, pieces):
+    """제목 글자가 서식의 인쇄 글자 조각들을 이은 것인가. 가운데 선택칸이 끼어 떨어져 읽힌 제목도 있어 순서는 보지 않는다."""
+    ends = {0}
+    for i in range(len(title)):
+        if i in ends:
+            ends |= {i + len(p) for p in pieces if p and title.startswith(p, i)}
+    return len(title) in ends
+
+
+def register_form(name, fields, anchors, remove=(), title=""):
     """새 양식 등록(빈 서식·등록 제안 공통, 결정 93). fields: [{"label", "kind", "box"?}], anchors: page_anchors 모양,
-    remove: 저장하지 않을 글자들. 늘 시험 기간으로 시작한다."""
+    remove: 저장하지 않을 글자들, title: 문서에 인쇄된 제목(비우면 자동으로 찾은 것만 쓴다). 늘 시험 기간으로 시작한다."""
     blank = next((i for i, f in enumerate(fields, 1) if not f["label"].strip()), None)
     if blank:
         raise ValueError(f"{blank}번째 칸의 이름을 적으세요")
     kept, texts = _kept(fields, anchors, remove), form_texts(fields, anchors, remove)
     if not kept:
         raise ValueError("서식에서 인쇄 글자를 찾지 못했어요 — 글자가 또렷한 파일로 다시 하세요")
+    title = title.strip()
+    if title and not (rp.letters(title) and _made_of(rp.letters(title), {rp.letters(a["text"]) for a in kept})):
+        raise ValueError("적은 제목이 서식의 인쇄 글자에 없어요 — 문서에 인쇄된 제목을 그대로 적으세요")
     fields = [{**f, "label": f["label"].strip()} for f in fields]
     boxes = {f["label"]: f["box"] for f in fields if f.get("box") is not None}
     for page in sorted({b["page"] for b in map(valid_box, boxes.values()) if b}):
         if usable_anchors(kept, page) < ALIGN_MIN:
             raise ValueError(f"{page}쪽에 자리를 맞출 인쇄 글자가 모자라요({ALIGN_MIN}개 이상 필요) — 빈 서식으로 등록하거나 뺀 글자를 줄이세요")
     return save_custom_type(name, [f["label"] for f in fields], {f["label"]: f.get("kind") for f in fields}, boxes=boxes,
-                            words=texts["texts"], printed=texts["printed"], anchors=kept, trial=True)
+                            words=texts["texts"], printed=texts["printed"], anchors=kept, trial=True, title=title)
 
 
 def question(spec):
@@ -168,3 +182,4 @@ def joint_item(spec):
 
 # 맨 아래에서 불러온다: storage도 이 파일을 쓴다
 from DB.storage import save_custom_type  # noqa: E402
+from Fuc.read_pipeline import read_pipeline as rp  # noqa: E402

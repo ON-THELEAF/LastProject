@@ -33,7 +33,7 @@ def read(monkeypatch, fm, texts, form=None, rows=None):
     monkeypatch.setattr(rp, "match_form", lambda *a: (fm["name"], []))
     monkeypatch.setattr(rp, "read_pages", lambda *a: ([Image.new("RGB", (100, 100))], lines(*texts), ["ocr"]))
     monkeypatch.setattr(rp, "read_a_field", a_field)
-    monkeypatch.setattr(rp, "find_transform", lambda *a: [[1, 0, 0], [0, 1, 0]])
+    monkeypatch.setattr(rp, "find_transform", lambda *a: (1, 0, 0, 0))
     monkeypatch.setattr(rp, "warp", lambda i, m: i)
     monkeypatch.setattr(rp, "to_page", lambda m, b: list(b))
     return rp.process_document(["a.png"], None, None, None, form=form)
