@@ -17,6 +17,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, deleteOwnAccount } from "./api";
 import type { User } from "./login";
+import { AllResults } from "./saved";
 
 type Account = User & { id: number };
 type Role = User["role"];
@@ -432,7 +433,7 @@ export function AuditLog({ own }: { own?: boolean } = {}) {
 }
 
 // 관리(관리자만): 문서 관리처럼 두 칸으로 나눈다
-export function Admin(props: ComponentProps<typeof AccountManager>) {
+export function Admin({ onResultDeleted, ...props }: ComponentProps<typeof AccountManager> & { onResultDeleted: (path: string) => void }) {
   const [tab, setTab] = useState("accounts");
   return (
     <Layout
@@ -441,10 +442,11 @@ export function Admin(props: ComponentProps<typeof AccountManager>) {
           <SegmentedControl label="관리 종류" value={tab} onChange={setTab}>
             <SegmentedControlItem value="accounts" label="계정" />
             <SegmentedControlItem value="log" label="변경 기록" />
+            <SegmentedControlItem value="results" label="저장된 결과" />
           </SegmentedControl>
         </LayoutHeader>
       }
-      content={<LayoutContent padding={0}>{tab === "accounts" ? <AccountManager {...props} /> : <AuditLog />}</LayoutContent>}
+      content={<LayoutContent padding={0}>{tab === "accounts" ? <AccountManager {...props} /> : tab === "log" ? <AuditLog /> : <AllResults onDeleted={onResultDeleted} />}</LayoutContent>}
     />
   );
 }

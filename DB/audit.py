@@ -48,6 +48,13 @@ def audit_row(id: int) -> dict | None:
         return next(iter(_rows(db.execute("SELECT * FROM audit WHERE id = ?", (id,)))), None)
 
 
+def first_account(result_id: str) -> int | None:
+    """이 결과를 처음 바꾼 계정. 결과는 읽은 사람만 바꿀 수 있으므로 주인이다."""
+    with connect() as db:
+        row = db.execute("SELECT account_id FROM audit WHERE result_id = ? AND kind = '결과 값' ORDER BY id LIMIT 1", (result_id,)).fetchone()
+        return row and row[0]
+
+
 def people() -> list[dict]:
     """기록에 있는 사람들(지운 계정 포함). 이름은 마지막 기록의 것이다(SQLite는 max가 있는 줄의 name을 준다)."""
     with connect() as db:

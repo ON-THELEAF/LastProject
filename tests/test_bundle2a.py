@@ -474,4 +474,4 @@ def test_same_file_name_in_later_job_does_not_overwrite_result(tmp_path, monkeyp
                 break
             time.sleep(0.02)
     names = [Path(e["doc"]["json_path"]).name for e in api.read_events()["events"] if e["type"] == "done"]
-    assert names == ["신청서.json", "신청서 (2).json"]
+    assert len(set(names)) == 2 and not [n for n in names if "신청서" in n]      # 이름에 사람 이름이 들어갈 수 있어 파일 이름으로 쓰지 않는다

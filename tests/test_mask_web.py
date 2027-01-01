@@ -23,7 +23,7 @@ def ask(site, name, **b):
 
 @pytest.fixture
 def docs(site):
-    d = {"source": ["a.png"], "files": ["a.png"], "doc_name": "시험 양식", "new_type": False, "json_path": own(site, site.out / "a.json"),
+    d = {"source": ["a.png"], "files": ["a.png"], "doc_name": "시험 양식", "new_type": False, "json_path": own(site, site.out / "a.bdr"),
          "fields": [field("주민등록번호", RRN), field("연락처", PHONE), field("계좌번호", ACCOUNT)]}
     return [d]
 
@@ -110,8 +110,8 @@ def test_copy_only_opens_uploads_of_this_result_folder(site, doc, tmp_path):
     outside = _src(tmp_path)
     for f in (outside, site.api.save_upload("b", "x", b"")[:-1] + "../../../src.pdf"):
         assert "올린 파일" in ask(site, "masked_copy", doc={**doc, "files": [str(f)]}, mask=SAFE)["error"]
-    assert "올린 파일" in ask(site, "masked_copy", doc={**doc, "files": []}, mask=SAFE)["error"]
-    assert "결과 폴더" in ask(site, "masked_copy", doc={**doc, "json_path": str(tmp_path / "x.json")}, mask=SAFE)["error"]
+    assert "원본 파일이 없어요" in ask(site, "masked_copy", doc={**doc, "files": []}, mask=SAFE)["error"]
+    assert "결과 폴더" in ask(site, "masked_copy", doc={**doc, "json_path": str(tmp_path / "x.bdr")}, mask=SAFE)["error"]
 
 
 def test_copy_reasons(site, doc):

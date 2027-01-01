@@ -5,6 +5,7 @@
 화면은 access.ACCESS 표에 있는 이름만 부를 수 있다(새 공개 메서드는 표에도 적는다). 화면이 보낸 경로는 _uploaded·_check_result_path로 확인한 뒤에만 연다(결정 96).
 """
 import base64
+import hashlib
 import html
 import logging
 import os
@@ -16,11 +17,11 @@ import threading
 import time
 import uuid
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 from PySide6.QtCore import Qt
 
@@ -60,6 +61,10 @@ def _is_day(text) -> bool:
 
 
 REREAD = "양식 바꿔 다시 읽기"
+DELETED = "결과 삭제"
+IN_USE_SECONDS = accounts.SESSION_SECONDS      # 이 안에 읽거나 연 결과는 화면에 떠 있는 것으로 보고 저절로 지우지 않는다
+OWN = ("result_id", "owner", "read_at")      # 결과 파일에 서버가 적는 것. 화면에는 보내지 않고, 화면이 보낸 것도 쓰지 않는다
+NO_RESULT = "저장된 결과가 없어요 — 목록을 새로 고쳐 주세요"
 AUDIT_KINDS = ("양식", "계정", "결과 값")
 AUDIT_PAGE = 100
 DROPPED = {"type": "dropped"}      # 되돌린 읽기의 소식. 화면은 모르는 종류를 넘긴다
@@ -79,9 +84,13 @@ class News(dict):
 
 
 class Result(NamedTuple):
-    """읽은 결과의 주인."""
-    owner: int      # 계정 번호
+    """읽은 결과의 주인과 읽은 때."""
+    owner: int | None      # 계정 번호. 로그인이 생기기 전의 결과는 None
     id: str
+    read_at: str
+
+    def marks(self) -> dict:
+        return {"result_id": self.id, "owner": self.owner, "read_at": self.read_at}
 
 
 def _form_text(fields: list[dict]) -> str:
@@ -99,16 +108,17 @@ class Api:
         self.svc = svc
         self.inbox: dict[tuple[int, str], Inbox] = {}      # (계정, 창)마다 읽기 작업 소식
         self.queue: list = []                 # 끝나지 않은 읽기 작업(ReadJob). 맨 앞만 읽고 뒤는 기다린다
-        # shortcut: 끄면 사라진다(지금은 다시 열 수 없다), 다시 열기(FEAT-027)를 만들 때 DB로 옮긴다
-        self.results: dict[str, Result] = {}      # 읽기가 끝난 결과의 json_path마다
+        self.results: dict[str, Result] = {}      # 결과의 json_path마다. 켤 때 결과 파일에서 다시 채운다(prepare_results)
+        self.touched: dict[str, float] = {}       # 결과마다 마지막으로 읽거나 열거나 저장한 때
+        self.holder: dict[str, tuple[int, str]] = {}      # 다시 연 결과마다 마지막으로 연 (계정, 창). 그 창만 저장한다
+        self.unreadable = self.plain = 0      # 켤 때 열지 못한 결과 파일 수, 잠그지 못해 그대로 둔 옛 글자 파일 수
         self._turn = threading.Condition()    # inbox·queue·results·shelf·_ocr_busy는 이것을 잡고 바꾼다
         self._ocr_busy = False                # 읽기가 아닌 일(가린 사본·빈 서식)이 OCR을 쓰는 중
         self.shelf: dict[int, int] = {}       # 계정마다 지금 올린 파일을 두는 자리의 번호. 지울 때 올려, 다시 로그인해 올린 것과 섞이지 않게 한다
-        self.used_names: set[str] = set()     # 켜져 있는 동안 쓴 결과 이름
         self.blank: dict[int, list] = {}      # 계정마다 마지막으로 올린 빈 서식의 쪽 이미지(상자 제안용, 메모리에만)
         self._forms = threading.Lock()        # 양식은 한 번에 하나만 바꾼다: 기록에 적은 이름과 칸이 실제로 바뀐 것과 같게
         self._saving = threading.Lock()       # 있던 결과 JSON은 한 번에 하나만 읽고 고쳐 쓴다. DB 쓰기보다 먼저 잡는다
-        # shortcut: 켤 때마다 지난번 올린 파일을 지운다(지난 읽기 결과 JSON은 남지만 쪽 이미지는 못 봄), 다시 열어 볼 기능이 생기면 바꾼다
+        # 켤 때마다 지난번 올린 파일을 지운다: 다시 연 결과는 값과 상태만 보이고 쪽 그림은 없다(결정 146)
         shutil.rmtree(UPLOADS, ignore_errors=True)
 
     # ── 파일 받기 ──
@@ -131,7 +141,7 @@ class Api:
 
     def forget_uploads(self, account_id: int, deleted: bool = False) -> None:
         """이 계정으로 로그인한 창이 하나도 없으면 읽기를 모두 취소하고 올린 원본과 소식을 지운다. 서버만 부른다(화면이 부르는 표에 없음).
-        deleted: 계정을 지웠다. 다시 로그인할 수 없으므로 결과의 주인 기록도 지운다.
+        deleted: 계정을 지웠다. 결과는 보관 기간까지 남고 관리자가 지울 수 있다.
         읽기가 멈춘 뒤에 지우며 기다리지 않고 돌아온다."""
         # 한 번에: 세션이 없는 것을 본 뒤 다시 로그인해 올린 파일과 맡긴 읽기는 건드리지 않는다
         with self._turn:
@@ -150,8 +160,6 @@ class Api:
                 self._turn.wait_for(lambda: not any(j in self.queue for j in jobs))
                 busy = {j.owner for j in self.queue}
                 self.inbox = {k: b for k, b in self.inbox.items() if k in busy or not any(b is x for x in boxes)}
-                if deleted:
-                    self.results = {p: r for p, r in self.results.items() if r.owner != account_id}
             for wait in (0, *RETRY_SECONDS):      # 막 시작했다가 되돌린 읽기가 원본을 열고 있으면 Windows는 지우지 못한다
                 time.sleep(wait)
                 shutil.rmtree(folder, ignore_errors=True)
@@ -177,7 +185,18 @@ class Api:
         job = self.svc._make_job(ok, self.svc.default_out_dir(), False)
         job.groups = [h for g in job.groups for h in ([[f] for f in g] if str(g[0]) in separate else [g])]
         job.rejected = [(Path(f).name, r) for f, r in bad]
+        job.save = lambda target, r: self._save_new(job.owner[0], target, r)
         return self._run(job)
+
+    def _save_new(self, owner: int, target: Path, r: dict) -> dict:
+        if r.get("error"):      # 읽지 못한 문서는 남기지 않는다
+            return r
+        result = Result(owner, secrets.token_hex(), datetime.now().isoformat(timespec="seconds"))
+        storage.save_result({**r, **result.marks(), "json_path": str(target)})
+        with self._turn:      # 소식보다 먼저: 화면이 받자마자 저장해도 주인을 안다
+            self.results[str(target)] = result
+            self.touched[str(target)] = time.monotonic()
+        return r
 
     def reread(self, doc: dict, form: str) -> int:
         """확인 화면에서 양식을 바꿔 다시 읽는다(결정 42). form="": 양식 없음(AI로 읽기). 결과는 같은 JSON에 덮어쓴다."""
@@ -200,11 +219,11 @@ class Api:
                  "before": (old or {}).get("doc_name") or doc["doc_name"], "after": form or "양식 없음"}
         name = result_log.form_name(old or doc)
         # 읽기 스레드에는 부른 사람이 없어 여기서 정해 둔다. 취소하거나 실패한 읽기는 기록하지 않게 저장할 때 적는다
-        job.save = lambda target, r: self._save_reread(job, target, r, entry, result.id, lambda: self._change(
+        job.save = lambda target, r: self._save_reread(job, target, r, entry, result, lambda: self._change(
             who, "결과 값", REREAD, name, name, entry["after"], result_id=result.id))
         return self._run(job)
 
-    def _save_reread(self, job, target: Path, r: dict, entry: dict, result_id: str, change) -> dict:
+    def _save_reread(self, job, target: Path, r: dict, entry: dict, result: Result, change) -> dict:
         """다시 읽은 결과를 기록과 함께 저장한다. 못 하면 ValueError이고 앞의 결과가 그대로 남는다."""
         if r.get("error"):
             return r
@@ -216,8 +235,8 @@ class Api:
                 old, data = storage.read_result(target)
                 # 다시 읽으면 칸이 새로 만들어지므로, 지금까지 확정·수정한 기록은 문서 기록에 옮겨 둔다(FEAT-037)
                 entry = {**entry, "fields": [{"label": f.get("label"), "history": f["history"]} for f in (old or {}).get("fields", []) if f.get("history")]}
-                r = {**r, "history": [*(old or {}).get("history", []), entry], "result_id": result_id}
-                storage.save_result({**r, "json_path": str(target)}, change(), data)
+                r = {**r, "history": [*(old or {}).get("history", []), entry]}
+                storage.save_result({**r, **result.marks(), "json_path": str(target)}, change(), data)
         except sqlite3.Error as err:
             log.error("다시 읽은 결과의 변경 기록을 저장하지 못했어요(%s)", type(err).__name__)
             raise ValueError(f"{accounts.db_path().name} 파일을 읽거나 쓰지 못했어요 — 잠시 뒤 다시 해 보세요") from err
@@ -227,7 +246,6 @@ class Api:
         return list(self.svc.custom_types())
 
     def _run(self, job) -> int:
-        job.used = self.used_names
         job.owner, job.left, job.started = _me(), len(job.groups), False      # left: 아직 끝나지 않은 문서 수, started: 차례가 왔는지
         job.tag, job.dropped = object(), False      # 소식에 작업을 직접 달면 끝난 작업이 메모리에서 풀리지 않는다
         job.answered = threading.Event()      # 맡긴 요청에 답할 차례가 됐는지(settle). 서버를 거치지 않고 부르면 기다릴 답이 없다
@@ -245,9 +263,7 @@ class Api:
                     self._turn.notify_all()
 
         def done(d: dict) -> None:
-            with self._turn:        # 소식보다 먼저: 화면이 받자마자 저장해도 주인을 안다. 다시 읽기는 처음의 주인과 id를 지킨다
-                self.results.setdefault(d["json_path"], Result(job.owner[0], secrets.token_hex()))
-                add({"type": "done", "doc": d}, 1)
+            add({"type": "done", "doc": d}, 1)
         job.progress.connect(lambda t: add({"type": "progress", "text": t}), Qt.DirectConnection)
         job.doc_done.connect(done, Qt.DirectConnection)
         job.doc_failed.connect(lambda n, r: add({"type": "failed", "name": n, "reason": r, "files": [str(p) for p in job.current]}, 1 if job.current else 0), Qt.DirectConnection)
@@ -388,29 +404,203 @@ class Api:
     def _check_result_path(self, doc: dict) -> Result:
         """화면이 보낸 저장 자리가 결과 폴더의 JSON이고 이 직원이 읽은 결과일 때만 쓴다(다른 파일이나 남의 결과를 망가뜨리지 않게)."""
         p = _plain(doc["json_path"])
-        if p.parent != _plain(self.svc.default_out_dir()) or p.suffix != ".json":
+        if p.parent != _plain(self.svc.default_out_dir()) or p.suffix != ".bdr":
             raise ValueError("결과 폴더 밖에는 저장할 수 없어요")
         result = self.results.get(doc["json_path"])
         if result is None or result.owner != _me()[0]:      # 없는 것과 남의 것을 같은 문구로: 남의 결과가 있는지 알리지 않는다
             raise ValueError("이 계정으로 읽은 문서가 아니에요 — 문서를 다시 넣어 읽어 주세요")
+        if self.holder.get(doc["json_path"], _me()) != _me():      # 두 창이 번갈아 저장해 서로의 확인을 덮어쓰지 않게
+            raise ValueError("다른 창에서 다시 연 문서예요 — 그 창에서 이어서 확인하세요")
+        self.touched[doc["json_path"]] = time.monotonic()
         return result
 
     def save_doc(self, doc: dict) -> None:
         """누가·언제는 서버가 적는다(FEAT-037). 값이나 상태가 바뀌지 않은 저장은 기록하지 않는다."""
-        result, who = self._check_result_path(doc), caller.get().account
-        self._uploaded(doc["files"])        # 남의 원본 경로가 내 결과에 적혀 남지 않게
+        who = caller.get().account
+        self._check_result_path(doc)
+        if doc["files"]:      # 다시 연 결과는 원본이 없다
+            self._uploaded(doc["files"])        # 남의 원본 경로가 내 결과에 적혀 남지 않게
         with self._saving:
+            result = self._check_result_path(doc)      # 기다리는 사이에 지운 결과를 되살리지 않게 다시 본다
             old, data = storage.read_result(Path(doc["json_path"]))
             doc, changes = result_log.stamp(old, doc, who)
             change = self._change(who, "결과 값", *result_log.summary(old or doc, changes), result_id=result.id) if changes else None
-            self.svc.save_doc({**doc, "result_id": result.id}, change, data)
+            self.svc.save_doc({**doc, **result.marks()}, change, data)
+
+    # ── 저장된 결과(FEAT-027·028·034, 결정 146). 여는 것은 읽은 사람만, 관리자는 목록과 삭제만 ──
+    def prepare_results(self) -> dict:
+        """프로그램을 켤 때 한 번(계정 파일을 준비한 뒤): 저장된 결과의 주인을 읽고, 옛 글자 파일을 잠그고, 기간이 지난 것을 지운다."""
+        out = Path(self.svc.default_out_dir())
+        self.unreadable = self.plain = moved = 0
+        since = accounts.created()
+        for path in out.glob("*.bdr"):
+            try:
+                doc, _ = storage.read_result(path)
+                owner, read_at = doc["owner"], datetime.fromisoformat(doc["read_at"]).isoformat()
+                # 계정 파일을 새로 만들면 번호가 1부터 다시 시작한다: 읽은 뒤에 생긴 계정은 같은 번호라도 주인이 아니다
+                self.results[str(path)] = Result(owner if since.get(owner, "9") <= read_at else None, doc["result_id"], read_at)
+            except (ValueError, KeyError, TypeError):
+                self.unreadable += 1
+        for path in out.glob("*.json"):
+            try:
+                moved += self._lock_old(path)
+            except (OSError, ValueError, sqlite3.Error) as err:      # 파일 이름에 사람 이름이 있을 수 있어 적지 않는다
+                self.plain += 1
+                log.error("옛 결과 파일을 잠그지 못해 그대로 두었어요(%s)", type(err).__name__)
+        try:
+            self._sweep()
+        except ValueError as err:
+            log.error("%s", err)
+        return {"moved": moved, "failed": self.plain}
+
+    def _lock_old(self, old: Path) -> bool:
+        """옛 글자 파일 하나를 잠근 파일로 옮긴다. 다시 열어 같은지 본 뒤에만 옛 파일을 지운다. 결과가 아닌 파일이면 그대로 두고 False.
+        지금까지 다시 열 방법이 없었으므로 보관 기간은 옮긴 날부터 센다."""
+        data = old.read_bytes()
+        doc = storage.parse_result(data)
+        if doc is None or "source" not in doc:
+            return False
+        digest = hashlib.sha256(data).hexdigest()      # 도중에 꺼졌다가 다시 옮겨도 같은 자리
+        path = old.with_name(f"{digest}.bdr")
+        ident = doc.get("result_id")
+        if not isinstance(ident, str) or any(r.id == ident for p, r in self.results.items() if p != str(path)):
+            ident = digest
+        result = self.results.get(str(path)) or Result(audit.first_account(ident), ident, datetime.now().isoformat(timespec="seconds"))
+        locked = {**doc, **result.marks()}
+        if not path.exists():
+            storage.save_result({**locked, "json_path": str(path)})
+        if storage.read_result(path)[0] != locked:
+            if str(path) not in self.results:
+                path.unlink()
+            raise ValueError("잠근 파일이 옛 파일과 달라요")
+        self.results[str(path)] = result
+        old.unlink()
+        return True
+
+    @staticmethod
+    def _expires(result: Result, days: int) -> datetime:
+        return datetime.fromisoformat(result.read_at) + timedelta(days=days)
+
+    def _sweep(self) -> int:
+        """처음 읽은 날부터 보관 기간이 지난 결과를 지운다. 화면에 떠 있을 수 있는 것은 다음에 지운다. -> 보관하는 날 수"""
+        days = storage.keep_days()
+        with self._saving:
+            busy = self.rereading
+            for path, result in list(self.results.items()):
+                used = time.monotonic() - self.touched.get(path, -IN_USE_SECONDS) < IN_USE_SECONDS
+                if used or path in busy or datetime.now() < self._expires(result, days):
+                    continue
+                try:
+                    Path(path).unlink(missing_ok=True)
+                    self._forget(path)
+                except OSError as err:
+                    log.warning("보관 기간이 지난 결과를 지우지 못했어요(%s). 다음에 다시 지워요", type(err).__name__)
+        return days
+
+    def _forget(self, path: str) -> None:
+        for known in (self.results, self.touched, self.holder):
+            known.pop(path, None)
+
+    def _rows(self, results: list[tuple[str, Result]], days: int) -> Iterator[tuple[dict, dict, Result]]:
+        """새것부터 (줄, 문서, 주인). 기간이 지난 것은 뺀다. 열지 못한 문서는 빈 것으로.
+        shortcut: 볼 때마다 결과 파일을 모두 연다(7일치 수백 개까지), 느려지면 이름과 남은 칸 수를 기억해 둔다."""
+        for path, result in sorted(results, key=lambda x: x[1].read_at, reverse=True):
+            end = self._expires(result, days)
+            if datetime.now() >= end:
+                continue
+            try:
+                doc = storage.read_result(Path(path))[0] or {}
+            except ValueError:
+                doc = {}
+            name = ", ".join(Path(s).name for s in doc.get("source") or []) or "열 수 없는 결과"
+            yield {"id": result.id, "name": name, "read_at": result.read_at, "expires": end.isoformat(timespec="seconds")}, doc, result
+
+    def my_results(self) -> dict:
+        """내가 읽은 결과. soon: 하루 안에 지워진다, left: 확인 필요 칸 수."""
+        days, me = self._sweep(), _me()[0]
+        rows = [{**row, "form": doc.get("doc_name") or "", "left": self.svc.review_left([doc]) if doc else 0,
+                 "soon": datetime.fromisoformat(row["expires"]) - datetime.now() <= timedelta(days=1)}
+                for row, doc, _ in self._rows([x for x in list(self.results.items()) if x[1].owner == me], days)]
+        return {"rows": rows, "days": days}
+
+    def all_results(self) -> dict:
+        """사무소의 모든 결과(관리자만). 읽은 값은 보내지 않는다. unreadable·plain: 켤 때 열지 못한 파일과 잠그지 못한 옛 파일 수."""
+        days, me = self._sweep(), _me()[0]
+        names = {a.id: a.name for a in accounts.list_accounts()}
+        rows = [{**row, "form": result_log.form_name(doc), "mine": r.owner == me,
+                 "owner": "알 수 없음" if r.owner is None else names.get(r.owner, "지운 계정")} for row, doc, r in self._rows(list(self.results.items()), days)]
+        return {"rows": rows, "days": days, "unreadable": self.unreadable, "plain": self.plain}
+
+    def _find(self, id: str) -> tuple[str, Result] | tuple[None, None]:
+        return next(((p, r) for p, r in list(self.results.items()) if r.id == id), (None, None))
+
+    def open_result(self, id: str) -> dict:
+        """내가 읽은 결과를 다시 연다. 관리자도 남의 것은 열 수 없다. 마지막으로 연 창만 저장할 수 있다."""
+        days = self._sweep()
+        with self._saving:
+            path, result = self._find(id)
+            if not result or result.owner != _me()[0] or datetime.now() >= self._expires(result, days):      # 없는 것과 남의 것을 같은 문구로
+                raise ValueError(NO_RESULT)
+            if path in self.rereading:
+                raise ValueError("양식을 바꿔 다시 읽는 중인 문서예요 — 끝난 뒤 열어 주세요")
+            doc = storage.read_result(Path(path))[0]
+            if doc is None:
+                raise ValueError(NO_RESULT)
+            self.holder[path], self.touched[path] = _me(), time.monotonic()
+        files = doc.get("files") or []
+        try:
+            there = all(p.is_file() for p in self._uploaded(files))
+        except ValueError:
+            there = False
+        return {**{k: v for k, v in doc.items() if k not in OWN}, "files": files if there else [], "json_path": path}
+
+    def delete_result(self, id: str) -> str:
+        """내 결과를 지우거나, 관리자가 누구의 결과든 지운다. 누가 지웠는지 기록한다. -> 지운 json_path(화면에서도 빼게)"""
+        who = caller.get().account
+        with self._saving:
+            path, result = self._find(id)
+            if not result or (result.owner != who.id and who.role != "admin"):
+                raise ValueError(NO_RESULT)
+            if path in self.rereading:
+                raise ValueError("양식을 바꿔 다시 읽는 중인 문서예요 — 끝난 뒤 지워 주세요")
+            file = Path(path)
+            data = file.read_bytes() if file.exists() else None
+            try:
+                form = result_log.form_name(storage.read_result(file)[0] or {})
+            except ValueError:
+                form = result_log.UNKNOWN
+            mine = result.owner == who.id
+            owner = who.name if mine else next((a.name for a in accounts.list_accounts() if a.id == result.owner), "지운 계정이나 알 수 없는 사람")
+            with self._change(who, "결과 값", DELETED, f"{form} — {owner} 님이 읽은 결과", result_id=id, admin=not mine) as undo:
+                file.unlink(missing_ok=True)
+                if data is not None:
+                    undo.append(lambda: storage.put_back(file, data))
+            self._forget(path)
+            return path
+
+    def set_keep_days(self, days: int) -> None:
+        """보관 기간(결정 13). 줄이면 기간이 지난 결과가 바로 지워진다."""
+        if type(days) is not int or not 1 <= days <= 365:
+            raise ValueError("보관 기간은 1일부터 365일까지 정할 수 있어요")
+        with self._saving:
+            path = storage.keep_path()
+            old = path.read_bytes() if path.exists() else None
+            try:
+                before = f"{storage.keep_days()}일"
+            except ValueError:
+                before = "알 수 없음"
+            with self._change(caller.get().account, "결과 값", "보관 기간", "저장된 결과", before, f"{days}일", admin=True) as undo:
+                storage.save_keep_days(days)
+                undo.append(lambda: storage.put_back(path, old))
 
     # ── 양식 등록(FEAT-038·SPEC-020). 등록·삭제는 관리자만(access.ACCESS) ──
     @staticmethod
     def _uploaded(files: list[str]) -> list[Path]:
         """화면이 보낸 경로 중 이 직원이 올린 파일만 연다(이 PC의 다른 파일이나 남의 파일을 열거나 지우지 못하게)."""
         paths = [_plain(f) for f in files]
-        if not paths or not all(p.is_relative_to(_plain(UPLOADS / str(_me()[0]))) for p in paths):
+        if not paths:
+            raise ValueError("원본 파일이 없어요 — 파일을 다시 넣어 주세요")
+        if not all(p.is_relative_to(_plain(UPLOADS / str(_me()[0]))) for p in paths):
             raise ValueError("올린 파일만 쓸 수 있어요")
         return paths
 
@@ -536,19 +726,20 @@ class Api:
 
     @staticmethod
     def _may_see(row: dict, who) -> bool:
-        return row["kind"] == "결과 값" and row["account_id"] == who.id and row["action"] != REREAD and bool(row["result_id"])
+        return row["kind"] == "결과 값" and row["account_id"] == who.id and row["action"] not in (REREAD, DELETED) and bool(row["result_id"])
 
     def audit_values(self, id: int) -> dict:
         """기록 한 줄의 칸별 전·후 값을 결과 파일에서 읽는다(기록에는 값이 없다). 주민·외국인등록번호 뒷자리는 가린다."""
         row = audit.audit_row(id) if type(id) is int and 0 < id < 2**63 else None
         if not row or not self._may_see(row, caller.get().account):      # 없는 것과 남의 것을 같은 문구로
             raise ValueError("이 기록의 값은 볼 수 없어요")
-        for path in Path(self.svc.default_out_dir()).glob("*.json"):
+        path, _ = self._find(row["result_id"])
+        if path:
             try:
-                doc, _ = storage.read_result(path)
+                doc, _ = storage.read_result(Path(path))
             except ValueError:
-                continue
-            if doc and doc.get("result_id") == row["result_id"]:
+                doc = None
+            if doc:
                 hide = lambda label, v: mask_value({"label": label or "", "value": v or ""}, {"rrn": True})
                 changes = [{**c, "before": hide(c["label"], c["before"]), "after": hide(c["label"], c["after"]), "was": c} for c in result_log.changes_at(doc, row["at"])]
                 # hidden: 가린 자리만 바뀌어 전·후가 똑같아 보이는 칸
@@ -596,7 +787,8 @@ class Api:
         """브라우저가 저장을 끝냈다고 알림: 이때 시험 기간을 센다(취소·실패하면 부르지 않음)."""
         for d in docs:
             self._check_result_path(d)       # 이 직원이 읽은 결과만 센다
-            self._uploaded(d["files"])
+            if d["files"]:
+                self._uploaded(d["files"])
         self.svc.count_trials(docs)
 
     # ── 문서 관리(양식) ──

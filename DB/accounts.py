@@ -220,6 +220,12 @@ def list_accounts():
         return [Account(*row) for row in db.execute("SELECT id, login_id, name, role FROM accounts ORDER BY id")]
 
 
+def created() -> dict[int, str]:
+    """계정 번호 → 만든 때."""
+    with connect() as db:
+        return dict(db.execute("SELECT id, created_at FROM accounts"))
+
+
 def add_account(login_id, name, role, password, first=False, by=None):
     """first=True: 계정이 0개일 때만 첫 관리자를 만든다."""
     login_id, name, role, password = _login_id(login_id), _name(name), _role(role), _password(password)

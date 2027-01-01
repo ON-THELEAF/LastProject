@@ -12,6 +12,7 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { report } from "./api";
+import { MyResults } from "./saved";
 import type { ReaderStore } from "./store";
 import { Status, type Go } from "./ui";
 
@@ -100,6 +101,14 @@ export function Reader({ go, store, blocked }: { go: Go; store: ReaderStore; blo
             ))}
           </List>
           {!waiting.length && !toPick.length && !docs.length && !failed.length && <Text color="secondary">아직 넣은 파일이 없어요.</Text>}
+          <MyResults
+            shown={toPick.length + docs.length}
+            onOpen={(doc) => {
+              store.reopen(doc);
+              go("verify");
+            }}
+            onDeleted={store.forget}
+          />
         </VStack>
         <Dialog isOpen={!!groups} onOpenChange={(open) => !open && setGroups(null)} width={520} padding={4}>
           <VStack gap={4}>

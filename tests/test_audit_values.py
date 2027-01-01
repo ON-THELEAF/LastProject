@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 import web_api
+from conftest import put_result
 from access import Caller, caller
 from DB import accounts, audit
 from test_browser_save import PASSWORD, site  # noqa: F401
@@ -25,11 +26,11 @@ def changed(site, staff):  # noqa: F811
     token = caller.set(Caller(who, ""))
     upload = site.api.save_upload("b", "a.png", b"x")
     caller.reset(token)
-    path = site.root / "결과" / "d.json"
+    path = site.root / "결과" / "d.bdr"
     doc = {"json_path": str(path), "files": [upload], "source": ["a.png"], "doc_name": "시험 양식",
            "fields": [field("성명", "김가짜"), field("주민등록번호", RRN)]}
-    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    site.api.results[str(path)] = web_api.Result(who.id, "rid-123456")
+    put_result(path, doc)
+    site.api.results[str(path)] = web_api.Result(who.id, "rid-123456", "2099-01-01T00:00:00")
     sent = {**doc, "fields": [{**field("성명", "이가짜"), "status": "edited"}, {**field("주민등록번호", NEW_RRN), "status": "edited"}]}
     assert ask(site, "save_doc", staff, doc=sent)[1] == {"ok": None}
     return next(r["id"] for r in audit.audit_list() if r["kind"] == "결과 값"), path

@@ -7,6 +7,8 @@ import threading
 from contextlib import AbstractContextManager, nullcontext, suppress
 from pathlib import Path
 
+from DB import vault
+
 ROOT = Path(__file__).resolve().parents[1]   # 프로젝트 맨 위
 log = logging.getLogger(__name__)
 _lock = threading.Lock()      # 양식 파일은 읽고 고쳐 쓰므로 한 번에 하나만(여러 직원이 동시에 저장)
@@ -173,8 +175,32 @@ def forms_dir():
     return Path(os.environ["BD_FORMS"]) if os.environ.get("BD_FORMS") else None
 
 
+KEEP_DAYS = 7
+
+
+def keep_path() -> Path:
+    return custom_path().with_name("보관 기간.json")
+
+
+def keep_days() -> int:
+    """결과를 보관하는 날 수(결정 13). 파일이 깨졌으면 ValueError: 짐작한 날 수로 결과를 지우지 않는다."""
+    try:
+        days = json.loads(keep_path().read_text(encoding="utf-8"))["days"]
+    except FileNotFoundError:
+        return KEEP_DAYS
+    except (OSError, ValueError, KeyError, TypeError):
+        days = None
+    if type(days) is not int or days < 1:
+        raise ValueError(f"보관 기간 파일을 읽을 수 없어요 — 관리자에게 {keep_path().name} 파일을 지워 달라고 하세요(7일로 돌아가요)")
+    return days
+
+
+def save_keep_days(days: int) -> None:
+    _write({"days": days}, keep_path())
+
+
 def read_result(path: Path) -> tuple[dict | None, bytes | None]:
-    """결과 JSON → (문서, 파일 내용). 파일이 없으면 (None, None), 깨졌으면 (None, 파일 내용)."""
+    """잠근 결과 → (문서, 파일 내용). 파일이 없으면 (None, None), 풀었는데 결과가 아니면 (None, 파일 내용). 열지 못하면 ValueError."""
     try:
         data = path.read_bytes()
     except FileNotFoundError:
@@ -182,14 +208,24 @@ def read_result(path: Path) -> tuple[dict | None, bytes | None]:
     except OSError as err:      # 앞의 기록을 모른 채 덮어쓰지 않는다
         raise ValueError(f"저장된 결과를 읽을 수 없음 — {path.parent} ({err.strerror})") from err
     try:
+        doc = parse_result(vault.unlock(data))
+    except OSError as err:      # 덮어쓰면 되찾을 길이 없다
+        raise ValueError("저장된 결과를 열 수 없음 — 파일이 깨졌거나 다른 PC·다른 Windows 계정에서 만든 결과예요") from err
+    return doc, data
+
+
+def parse_result(data: bytes) -> dict | None:
+    """풀어 놓은 결과 글자 → 문서. 결과가 아니면 None."""
+    try:
         doc = json.loads(data)
     except ValueError:
-        doc = None
-    return doc if isinstance(doc, dict) and isinstance(doc.get("fields"), list) else None, data
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("fields"), list) else None
 
 
 def save_result(doc: dict, change: AbstractContextManager | None = None, old: bytes | None = None) -> None:
-    """확인 중인 문서(사용자가 확정·고친 값 포함)를 읽을 때 만든 결과 JSON(json_path)에 다시 저장한다.
+    """읽은 문서(사용자가 확정·고친 값 포함)를 잠가서 결과 파일(json_path)에 저장한다. 결과를 쓰는 곳은 여기뿐이다.
+    잠그지 못하면 저장하지 않고 ValueError(글자 그대로 저장하지 않는다).
     change: 변경 기록과 함께 저장할 때, 파일을 바꿔 끼우는 동안만 연다(web_api._change). old: 그때 되돌릴 파일 내용."""
     path = doc.get("json_path")
     if not path:
@@ -197,7 +233,7 @@ def save_result(doc: dict, change: AbstractContextManager | None = None, old: by
     p = Path(path)
     tmp = p.with_suffix(".tmp")
     try:
-        tmp.write_text(json.dumps({k: v for k, v in doc.items() if k != "json_path"}, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.write_bytes(vault.lock(json.dumps({k: v for k, v in doc.items() if k != "json_path"}, ensure_ascii=False).encode("utf-8")))
         with change or nullcontext([]) as undo:
             tmp.replace(p)
             undo.append(lambda: put_back(p, old))

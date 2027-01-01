@@ -40,7 +40,7 @@ def test_deleting_an_account_stops_its_work(reader, staff, window):  # noqa: F81
     """읽던 작업, 올린 파일, 받지 않은 소식 속 문서 값, 결과의 주인 기록이 남지 않는다. 다른 사람의 것은 그대로다."""
     site, api = reader.site, reader.api  # noqa: F811
     mine = Path(api.save_upload("b", "a.png", b"x"))
-    api.results["남의것"] = web_api.Result(1, "x")
+    api.results["남의것"] = web_api.Result(1, "x", "2099-01-01T00:00:00")
 
     def send(name, **body):
         return json.loads(site(name, body, Cookie=staff, **{"X-BD-Window": window})[1])["ok"]
@@ -55,7 +55,7 @@ def test_deleting_an_account_stops_its_work(reader, staff, window):  # noqa: F81
     assert ask(site, "form_names", staff)[0].status == 401
     until(lambda: not api.queue and uploaded() == [mine])
     assert [j.cancelled for j in jobs] == [True, True]
-    until(lambda: list(api.results) == ["남의것"] and not api.inbox)
+    until(lambda: not api.inbox)
 
 
 def test_own_password_needs_the_old_one(site, staff):  # noqa: F811

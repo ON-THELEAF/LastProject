@@ -6,6 +6,7 @@ import threading
 import pytest
 
 import web_api
+from conftest import result_text
 from DB import accounts, storage
 from service import DesktopService
 
@@ -30,10 +31,10 @@ class Office:
         self.n += 1
         if files is None:
             files = [self.api.save_upload("b", f"올린 파일{self.n}.png", (content or f"문서 {self.n}").encode())]
-        d = {"source": ["a.png"], "files": files, "doc_name": form, "new_type": False, "json_path": str(self.out / f"{self.n}.json"),
+        d = {"source": ["a.png"], "files": files, "doc_name": form, "new_type": False, "json_path": str(self.out / f"{self.n}.bdr"),
              "fields": [{"key": k, "label": k, "kind": "text", "value": v, "status": "review", "reason": "", "page": 1}
                         for k, v in (("성명", "김하늘"), ("주소", "서울시 중구 세종대로 110"))]}
-        self.api.results[d["json_path"]] = web_api.Result(web_api._me()[0], "x")
+        self.api.results[d["json_path"]] = web_api.Result(web_api._me()[0], "x", "2099-01-01T00:00:00")
         self.api.save_doc(d)
         return d
 
@@ -66,7 +67,7 @@ def b_save_doc_wipes_mark(o):
     d = o.done()
     first = o.save(d)
     o.api.save_doc(d)
-    again = {**json.loads(open(d["json_path"], encoding="utf-8").read()), "json_path": d["json_path"]}
+    again = {**json.loads(result_text(d["json_path"])), "json_path": d["json_path"]}
     return [first, o.save(again)]
 
 

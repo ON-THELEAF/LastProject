@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import put_result
+
 from DB import accounts
 from Fuc.export import export
 from Fuc.hallucination_check.verify import decide
@@ -203,7 +205,7 @@ def test_reread_uses_chosen_form_and_same_result_file(api):
     finish(api)
     doc = next(e["doc"] for e in api.read_events()["events"] if e["type"] == "done")
     doc["doc_name"], doc["fields"] = "을", [F("성명", "김하늘", kind="name")]
-    Path(doc["json_path"]).write_text(json.dumps(doc), encoding="utf-8")
+    put_result(doc["json_path"], doc)
     doc["fields"] = [export.decide(doc["fields"][0], "김하늘", "confirmed")]
     api.reread(doc, "갑")
     finish(api, 2)

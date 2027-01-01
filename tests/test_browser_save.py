@@ -9,6 +9,7 @@ import openpyxl
 import pytest
 
 import web_api
+from conftest import put_result
 import web_app
 from DB import accounts, storage
 from service import DesktopService
@@ -57,16 +58,16 @@ def site(tmp_path, monkeypatch):
 
 def own(site, path):
     """이 계정이 읽은 결과로 적어 둔다(읽기를 거치지 않는 시험용)."""
-    site.api.results[str(path)] = web_api.Result(web_api._me()[0], "x")
+    site.api.results[str(path)] = web_api.Result(web_api._me()[0], "x", "2099-01-01T00:00:00")
     return str(path)
 
 
 @pytest.fixture
 def docs(site):
-    path = site.out / "a.json"
+    path = site.out / "a.bdr"
     d = {"source": ["a.png"], "files": [str(web_api.UPLOADS / str(web_api._me()[0]) / "a.png")], "doc_name": "시험 양식", "new_type": False, "json_path": own(site, path),
          "fields": [field("성명", "김하늘"), field("주민등록번호", "840309-1472323")]}
-    path.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    put_result(path, d)
     return [d]
 
 
@@ -148,7 +149,7 @@ def test_rereading_doc_is_refused_until_done(site, docs, monkeypatch):
     b = body(site, docs)
     site.api.reread(docs[0], "")
     assert started.wait(5) and "다시 읽는 중" in error(site, b)
-    other = [{**docs[0], "json_path": str(site.out / "b.json")}]
+    other = [{**docs[0], "json_path": str(site.out / "b.bdr")}]
     assert site("export_file", {**b, "docs": other})[1].startswith(b"PK")       # 다른 문서는 막지 않는다
     go.set()
     for _ in range(100):
@@ -168,7 +169,7 @@ def test_trial_is_counted_only_when_screen_says_saved(site, docs):
 
 
 def test_exported_never_writes_outside_result_folder(site, docs, tmp_path):
-    victim = tmp_path / "밖.json"
+    victim = tmp_path / "밖.bdr"
     victim.write_text("그대로", encoding="utf-8")
     r, data = site("exported", {"docs": [{**docs[0], "json_path": str(victim)}]})
     assert "error" in json.loads(data) and victim.read_text(encoding="utf-8") == "그대로" and left() == 5

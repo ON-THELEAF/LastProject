@@ -339,6 +339,7 @@ def main():
         accounts.prepare()
     except ValueError as err:
         sys.exit(str(err))
+    api.prepare_results()      # 계정 파일 뒤에: 옛 결과의 주인을 변경 기록에서 찾는다
     server = start_server(api)
     url = f"http://127.0.0.1:{server.server_port}/index.html"
     # 따로 쓰는 프로필이라야 창을 닫을 때까지 기다린다(이미 열린 Edge에 붙지 않음)

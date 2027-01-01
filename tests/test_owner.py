@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import web_api
+from conftest import result_text
 from DB import accounts
 from DB.accounts import Account
 from test_split_reading import EUL, GAP, api, as_, read, until  # noqa: F401
@@ -57,7 +58,7 @@ def test_own_result_cannot_point_to_other_peoples_files(site):
 
 def test_unknown_or_differently_written_result_is_refused(site):
     p = Path(site.eul["json_path"])
-    for path in (p.with_name("없음.json"), p.with_name("B.JSON"), p.with_name("B.json"), f"{p.parent}\\x\\..\\{p.name}", f"{p}.", f"{p} "):
+    for path in (p.with_name("없음.bdr"), p.with_name("B.BDR"), p.with_name("B.bdr"), f"{p.parent}\\x\\..\\{p.name}", f"{p}.", f"{p} "):
         refused(site, "save_doc", {**site.eul, "json_path": str(path)}, "이 계정으로 읽은|결과 폴더")
 
 
@@ -77,7 +78,7 @@ def test_other_ways_to_write_the_path_are_refused(site):
 def test_reader_can_save_after_logging_in_again(site):
     with as_(GAP, "새창"):
         site.api.save_doc({**site.gap, "doc_name": "고친 이름"})
-    assert "고친 이름" in Path(site.gap["json_path"]).read_text(encoding="utf-8")
+    assert "고친 이름" in result_text(site.gap["json_path"])
 
 
 def test_reread_keeps_the_owner_and_id(site):

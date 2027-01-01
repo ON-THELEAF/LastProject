@@ -85,7 +85,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   const dirty = useRef(false);
   const [leaving, setLeaving] = useState<Screen | null>(null);
   const go = (s: Screen) => (dirty.current ? setLeaving(s) : show(s));
-  // 새로 고침하거나 창을 닫으면 읽은 문서가 화면에서 사라지고 다시 열 수 없다: 먼저 묻는다
+  // 새로 고침하거나 창을 닫으면 읽던 문서와 쪽 그림이 사라진다: 먼저 묻는다
   const hasWork = useRef(false);
   hasWork.current = store.reading || store.docs.length + store.toPick.length > 0;
   useEffect(() => {
@@ -180,7 +180,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
           }
         />
       )}
-      {screen === "admin" && <Admin user={user} saved={store.saved} onRole={(role) => onUser({ ...user, role })} onDeleted={onLogout} />}
+      {screen === "admin" && <Admin onResultDeleted={store.forget} user={user} saved={store.saved} onRole={(role) => onUser({ ...user, role })} onDeleted={onLogout} />}
       {changingPassword && <ChangePassword onClose={() => setChangingPassword(false)} onDone={() => report("비밀번호를 바꿨어요")} />}
       {screen === "register" && (
         <Register
@@ -214,7 +214,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
         description={
           unsaved
             ? `${unsaved}. 지금 로그아웃하면 마지막에 확인한 값이 저장되지 않아요. [취소]를 누르고 다시 로그아웃하면 한 번 더 저장해요.`
-            : "화면의 문서와 올린 파일, 등록하던 양식이 사라지고 다시 열 수 없어요. 읽거나 올리는 중인 파일은 멈춰요. 엑셀로 저장하지 않은 문서가 있으면 먼저 저장하세요."
+            : "올린 파일과 등록하던 양식이 사라져요. 읽거나 올리는 중인 파일은 멈춰요. 이미 읽은 문서는 보관 기간 동안 문서 읽기의 '저장된 결과'에서 다시 열 수 있지만 쪽 그림은 남지 않아요."
         }
         actionLabel={unsaved ? "저장하지 않고 로그아웃" : "로그아웃"}
         cancelLabel="취소"

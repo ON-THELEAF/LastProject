@@ -208,6 +208,18 @@ export function useReaderStore() {
     }
   };
 
+  // 저장된 결과를 다시 연다. 이미 화면에 있는 문서면 화면의 것을 그대로 쓴다(아직 저장 중인 값이 있을 수 있다)
+  const reopen = (doc: Doc) => {
+    if (!latest.current.some((d) => d.json_path === doc.json_path)) update([...latest.current, doc]);
+    setPicked((p) => (p.includes(doc.json_path) ? p : [...p, doc.json_path]));
+  };
+
+  // 저장된 결과를 지웠다: 화면에 있던 문서면 함께 뺀다
+  const forget = (path: string) => {
+    update(latest.current.filter((d) => d.json_path !== path));
+    setPicked((p) => p.filter((x) => x !== path));
+  };
+
   const loadImages = async (doc: Doc) => {
     if (images[doc.json_path]) return;
     setImages((m) => ({ ...m, [doc.json_path]: "loading" }));
@@ -259,6 +271,8 @@ export function useReaderStore() {
     previewGroups,
     start,
     reread,
+    reopen,
+    forget,
     cancel: () => call("cancel_all").catch(report),
     cancelOne: (path: string) => call("cancel_current", { path }).catch(report),
     loadImages,

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import web_api
+from conftest import put_result, result_text
 from conftest import ME
 from DB import accounts, audit, storage
 from DB.accounts import Account
@@ -55,7 +56,7 @@ def history(doc, label):
 
 
 def saved(doc):
-    return json.loads(Path(doc["json_path"]).read_text(encoding="utf-8"))
+    return json.loads(result_text(doc["json_path"]))
 
 
 def value_rows():
@@ -119,7 +120,7 @@ def test_missing_result_file_keeps_the_values(old, who):
 def twelve(docs):  # noqa: F811
     storage.save_custom_type(FORM, LABELS)
     doc = {**docs[0], "doc_name": FORM, "fields": [field(n, f"가짜값{i}", "review") for i, n in enumerate(LABELS)]}
-    Path(doc["json_path"]).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    put_result(doc["json_path"], doc)
     return doc
 
 
@@ -136,9 +137,9 @@ def test_decide_all_is_one_row(site, twelve):  # noqa: F811
 
 
 def test_values_and_file_name_are_not_in_the_db(site, twelve):  # noqa: F811
-    path = Path(twelve["json_path"]).with_name("홍가짜 위임장.json")
-    site.api.results[str(path)] = web_api.Result(1, "난수")
-    path.write_text(json.dumps(twelve, ensure_ascii=False), encoding="utf-8")
+    path = Path(twelve["json_path"]).with_name("홍가짜 위임장.bdr")
+    site.api.results[str(path)] = web_api.Result(1, "난수", "2099-01-01T00:00:00")
+    put_result(path, twelve)
     sent = edit(edit(twelve, "성명", value="박새값", label="몰래 넣은 값"), "주소", value="x", key="다른 값", label="다른 값")
     assert ask(site, "save_doc", doc={**sent, "json_path": str(path), "doc_name": "문서에 적힌 값"})[1] == {"ok": None}
     assert ask(site, "save_doc", doc={**confirm(sent), "json_path": str(path), "doc_name": "문서에 적힌 값"})[1] == {"ok": None}
@@ -149,7 +150,7 @@ def test_values_and_file_name_are_not_in_the_db(site, twelve):  # noqa: F811
 
 def test_unknown_form_uses_numbers_not_labels(site, twelve):  # noqa: F811
     doc = {**twelve, "new_type": True}      # 이름이 등록 양식과 같아도 AI가 붙인 이름이다
-    Path(doc["json_path"]).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    put_result(doc["json_path"], doc)
     ask(site, "save_doc", doc=decided(doc, "직업", "새 값", "edited"))
     assert [(r["action"], r["target"]) for r in value_rows()] == [("수정", "양식 모름 — 1칸: 3번째 칸")]
 
@@ -167,9 +168,9 @@ def test_saving_without_change_adds_nothing(site, twelve):  # noqa: F811
 def test_unsaved_record_puts_the_old_result_back(site, twelve, commit_fails):  # noqa: F811
     path = Path(twelve["json_path"])
     before, seen = path.read_bytes(), []
-    commit_fails(lambda: seen.append(path.read_bytes()))
+    commit_fails(lambda: seen.append(result_text(path)))
     assert "다시 해 보세요" in ask(site, "save_doc", doc=decided(twelve, "성명", "김하늘", "edited"))[1]["error"]
-    assert "김하늘".encode() in seen[0]      # 파일을 바꾼 뒤에 실패했다
+    assert "김하늘" in seen[0]      # 파일을 바꾼 뒤에 실패했다
     assert path.read_bytes() == before and not list(site.out.glob("*.tmp"))
 
 
@@ -203,7 +204,7 @@ def test_failed_write_leaves_no_row(site, twelve, monkeypatch):  # noqa: F811
     before = Path(twelve["json_path"]).read_bytes()
     monkeypatch.setattr(Path, "replace", locked)
     said = ask(site, "save_doc", doc=confirm(twelve))[1]["error"]
-    assert "저장할 수 없음" in said and "a.json" not in said and "비밀" not in said
+    assert "저장할 수 없음" in said and "a.bdr" not in said and "비밀" not in said
     assert value_rows() == [] and Path(twelve["json_path"]).read_bytes() == before and not list(site.out.glob("*.tmp"))
 
 
@@ -232,7 +233,7 @@ def one(api):  # noqa: F811
         until(lambda: not api.queue)
         doc = next(e["doc"] for e in api.read_events()["events"] if e["type"] == "done")
         doc = {**doc, "doc_name": "을", "fields": [field("성명", "김하놀", "review")]}
-        Path(doc["json_path"]).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        put_result(doc["json_path"], doc)
         doc = decided(doc, "성명", "김하늘", "edited")
         api.save_doc(doc)
     return doc
@@ -272,7 +273,7 @@ def test_reread_that_cannot_be_recorded_keeps_the_old_result(api, one, commit_fa
 def test_reread_of_an_unknown_form_hides_the_name_the_ai_gave(api, one):  # noqa: F811
     """AI가 붙인 문서 이름에는 사람 이름이 섞일 수 있다. 결과 JSON에만 남는다."""
     doc = {**one, "doc_name": "홍가짜 위임장", "new_type": True}
-    Path(doc["json_path"]).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    put_result(doc["json_path"], doc)
     assert reread(api, doc)["type"] == "done"
     row = value_rows()[0]
     assert (row["action"], row["target"], row["before"], row["after"]) == ("양식 바꿔 다시 읽기", "양식 모름", "양식 모름", "갑")

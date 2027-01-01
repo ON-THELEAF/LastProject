@@ -1,4 +1,5 @@
 """테스트 공통: 엔진을 오프라인 설정으로 불러오고, 개인정보 없는 합성 문서(PDF·DOCX)를 만든다."""
+import json
 import sys
 import zipfile
 from pathlib import Path
@@ -18,10 +19,21 @@ offline.setup_offline(_BASE)
 import bridgedocs as bd  # noqa: E402,F401
 import web_api  # noqa: E402
 from access import Caller, caller  # noqa: E402
+from DB import vault  # noqa: E402
 from DB.accounts import Account  # noqa: E402
 
 FONT = "C:/Windows/Fonts/malgun.ttf"
 ME = Account(1, "admin", "김관리", "admin")      # 시험을 하는 사람. HTTP 시험의 site가 만드는 첫 계정과 같다
+
+
+def put_result(path, doc):
+    """시험이 결과 파일을 직접 만든다. 프로그램처럼 잠가서 쓴다."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_bytes(vault.lock(json.dumps(doc, ensure_ascii=False).encode("utf-8")))
+
+
+def result_text(path):
+    return vault.unlock(Path(path).read_bytes()).decode("utf-8")
 
 
 def make_pdf(lines, path):

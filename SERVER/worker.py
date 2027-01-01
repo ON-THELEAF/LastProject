@@ -3,14 +3,15 @@
 화면은 신호만 받는다: progress(문구), doc_done(결과 dict), doc_failed(이름, 사유), finished(성공 수, 실패 수).
 취소하면 지금 읽는 문서도 바로 멈추고 그 문서 결과는 버린다.
 """
-import json
 import re
 import threading
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
 import bridgedocs as bd
+from DB.storage import save_result
 from Fuc.read_pipeline.read_pipeline import out_of_memory
 
 QWEN = "Qwen/Qwen3-VL-4B-Instruct"
@@ -49,7 +50,7 @@ def _free_gpu() -> None:
 
 def write_result(target: Path, r: dict) -> dict:
     """결과를 저장하고, 화면에 알릴 결과를 돌려준다."""
-    target.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
+    save_result({**r, "json_path": str(target)})
     return r
 
 
@@ -77,7 +78,6 @@ class ReadJob(QObject):
         self.current: list = []  # 지금 읽는 문서의 파일들
         self.skip: set[str] = set()     # 읽지 않고 넘어갈 문서(첫 파일 경로)
         self._cancel = threading.Event()
-        self.used = set()       # 이미 쓴 결과 이름. 서버는 작업끼리 같은 묶음을 쓴다(나중 작업이 확인 중인 결과를 덮어쓰지 않게)
 
     def cancel(self) -> None:
         """지금 읽는 문서도 바로 멈춘다(그 문서 결과는 버림). 이미 끝난 문서의 JSON은 남는다."""
@@ -148,13 +148,8 @@ class ReadJob(QObject):
             if first in self.skip:
                 self.skipped.emit([str(p) for p in paths])
                 continue
-            name, n = stem, 1
-            # 이름이 같은 다른 문서(전에 켰을 때 읽은 것도)의 결과와 확인 기록을 덮어쓰지 않게(결정 96)
-            while not self.target and (name in self.used or (self.out_dir / f"{name}.json").exists()):
-                n += 1
-                name = f"{stem} ({n})"
-            self.used.add(name)
-            target = Path(self.target or self.out_dir / f"{name}.json")
+            # 문서 이름에는 사람 이름이 들어갈 수 있어 파일 이름으로 쓰지 않는다. 늘 새 이름이라 다른 결과를 덮어쓰지도 않는다(결정 96·146)
+            target = Path(self.target or self.out_dir / f"{uuid.uuid4().hex}.bdr")
             try:
                 self.out_dir.mkdir(parents=True, exist_ok=True)
                 r = self.save(target, r)

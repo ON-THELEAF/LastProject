@@ -347,7 +347,7 @@ export function Verify({ go, store, admin, registered, onRegister }: { go: Go; s
                 title={
                   <HStack gap={3} vAlign="center">
                     새 양식으로 등록할까요?
-                    <Button label="양식 등록" size="sm" isDisabled={!Array.isArray(images)} onClick={() => onRegister(doc)} />
+                    <Button label="양식 등록" size="sm" isDisabled={!Array.isArray(images) || !images.length} onClick={() => onRegister(doc)} />
                   </HStack>
                 }
                 description="등록해 두면 다음부터 같은 서식의 문서를 칸 자리에서 읽어요."
