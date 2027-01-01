@@ -28,6 +28,7 @@ R_ADDR = "주소 숫자가 붙어 있음 — 확인하세요"
 R_ADDR_DOT = "주소에 마침표가 있음 — 확인하세요"
 R_RELATION = "관계를 나타내는 말이 아님 — 확인하세요"
 R_SURNAME = "성씨 목록에 없는 이름 — 확인하세요"
+R_SIMILAR = "비슷한 글자로 읽혔을 수 있음 — 확인하세요"
 R_CUT_AMOUNT = "금액 하나가 아님 — 확인하세요"
 R_CUT_DATE = "날짜 하나가 아님 — 확인하세요"
 R_QUOTE = "이름의 따옴표 밖에 글자가 있음 — 확인하세요"
@@ -136,6 +137,12 @@ def is_person(spec):
     """사람 이름을 적는 칸인가. '사업자 성명'처럼 사람을 가리키는 말이 있으면 기관 낱말이 함께 있어도 사람이다."""
     label = squash(spec["label"])
     return spec["kind"] in ("name", "person") and bool(PERSON_LABEL.search(label) or not ORG_LABEL.search(label))
+
+
+
+def is_name_or_org(spec):
+    """사람 이름이나 기관·단체 명칭을 적는 칸인가(주소 칸은 빼고)."""
+    return spec["kind"] in ("name", "person", "text") and not is_address(spec) and (is_person(spec) or bool(ORG_LABEL.search(squash(spec["label"]))))
 
 
 NAME_TAIL = re.compile(r"[가-힣][^가-힣]+$")

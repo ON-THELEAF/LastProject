@@ -505,9 +505,21 @@ def read_a_field(sp, model, proc, ocr, img, lines, check):
     return flag_review(r, warn)
 
 
+SIMILAR_GAP = 0.8      # 후보 1·2등 점수 차이가 이보다 작으면 의심(결정 145: 저장된 결과로 계산해 정함)
+
+
+def similar_values(pieces):
+    """1등 값과 글자 수가 같고 한글 한 글자만 다른 후보 값들('하승현'과 '하승헌')."""
+    top = squash(" ".join(c[0][0] for c in pieces if c))
+    def one_apart(v):
+        diff = [(a, b) for a, b in zip(top, squash(v)) if a != b]
+        return len(squash(v)) == len(top) and len(diff) == 1 and all("가" <= ch <= "힣" for ch in diff[0])
+    return [v for v in alternatives(pieces) if one_apart(v)]
+
+
 def ocr_candidate_check(sp, r, pieces, second):
     """OCR 후보(FEAT-039, 공통 검사). Qwen(두 번째 판독) 값이 2등 이하 후보로 만든 값과 같으면 확인 필요로 보내고 그 후보를 맨 앞에.
-    1·2등 확률 차이는 checks.ocr_gap에 기록만 한다(확인 필요 사유 아님, 결정 65). 값은 바꾸지 않는다."""
+    1·2등 확률 차이는 checks.ocr_gap에 기록하고, 이름·기관 명칭 칸에서 비슷한 글자 후보와 차이가 작을 때만 사유로 쓴다(결정 65·145). 값은 바꾸지 않는다."""
     gaps = [g for g in map(ocr_gap, pieces) if g is not None]
     r = {**r, "checks": {**r["checks"], "ocr_gap": round(min(gaps), 4) if gaps else None}}
     alt = next((v for v in alternatives(pieces) if second and same_value(sp, v, second)), None)
@@ -515,6 +527,8 @@ def ocr_candidate_check(sp, r, pieces, second):
         cands = [alt] + [c for c in r.get("candidates", []) if c != alt]
         reason = r["reason"] if r["status"] == "review" and r["reason"] else R_OCR_QWEN     # 앞선 사유(형식 등)는 둔다
         return {**r, "status": "review", "reason": reason, "candidates": cands}
+    if r["status"] == "auto" and gaps and min(gaps) < SIMILAR_GAP and is_name_or_org(sp) and (similar := similar_values(pieces)):
+        return {**r, "status": "review", "reason": R_SIMILAR, "candidates": [r["value"], *similar]}
     return r
 
 
@@ -557,7 +571,7 @@ from Fuc.path_b_vlm.path_b_vlm import ask, garbled, load, with_ocr  # noqa: E402
 from Fuc.pdf_text.pdf_text import extract_text_layer, is_hangul  # noqa: E402,F401
 from Fuc.read_pipeline.preprocess import preprocess, render  # noqa: E402,F401
 from Fuc.scoring.scoring import clean  # noqa: E402,F401
-from Fuc.hallucination_check.verify import R_ALIGN, R_BLANK, R_CONF, R_EDGE, R_OCR_QWEN, R_PRINTED, common_on, decide, flag_review, same_value, tidy_printed, zoom_second  # noqa: E402,F401
+from Fuc.hallucination_check.verify import R_ALIGN, R_BLANK, R_CONF, R_EDGE, R_OCR_QWEN, R_PRINTED, R_SIMILAR, common_on, decide, flag_review, is_name_or_org, same_value, tidy_printed, zoom_second  # noqa: E402,F401
 from Fuc.path_a_ocr.ctc_beam import alternatives, ocr_gap  # noqa: E402
 from Fuc.redact.redact import line_parts, span_rects  # noqa: E402
 from Fuc.path_a_ocr.align import find_transform, to_page, warp  # noqa: E402
