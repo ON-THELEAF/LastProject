@@ -2,6 +2,7 @@
 진짜인지 가짜인지 판정하지 않는다. 확인 필요가 남은 칸은 잘못 읽은 값일 수 있어 보지 않는다."""
 import hashlib
 import re
+from collections import Counter
 from datetime import date
 
 import cv2
@@ -43,8 +44,10 @@ def _usable(*fields: dict) -> str:
 
 
 def _by_ending(fields: list[dict], ending: str) -> dict[str, dict]:
-    """칸 이름이 ending으로 끝나는 칸들 {앞부분(누구의 것인지): 칸}."""
-    return {m[1]: f for f in fields if (m := re.fullmatch(rf"(.*?)(?:{ending})", squash(f["label"])))}
+    """칸 이름이 ending으로 끝나는 칸들 {앞부분(누구의 것인지): 칸}. 앞부분이 같은 칸이 둘 이상이면 어느 줄의 것인지 몰라 뺀다."""
+    found = [(m[1], f) for f in fields if (m := re.fullmatch(rf"(.*?)(?:{ending})", squash(f["label"])))]
+    count = Counter(who for who, _ in found)
+    return {who: f for who, f in found if count[who] == 1}
 
 
 def rrn_birth(fields: list[dict]) -> dict:

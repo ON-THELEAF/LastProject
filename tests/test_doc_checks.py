@@ -176,3 +176,11 @@ def test_a_second_visible_signature_stamp_is_left_to_the_person(signed, tmp_path
     r = signature(sign(stamped, signer))
     assert r["state"] == UNKNOWN and "도장" in r["lines"][0]
     assert signature(add(tmp_path / "c.pdf", stamped, lambda d: d[0].insert_text((70, 300), "amount: 9,000")))["state"] == WARN
+
+
+def test_repeated_field_names_are_not_paired_across_rows():
+    """경력이 두 줄이면 어느 입사일과 어느 퇴사일이 한 줄인지 모른다: 다른 줄끼리 견줘 멀쩡한 문서를 의심하지 않는다."""
+    jobs = [f("입사일", "2010-01-01"), f("퇴사일", "2012-01-01"), f("입사일", "2013-01-01")]
+    assert date_order(jobs, "경력증명서")["state"] == UNKNOWN
+    people = [f("생년월일", "1990-01-02"), f("주민등록번호", "900102-1******"), f("생년월일", "1985-03-04")]
+    assert rrn_birth(people)["state"] == UNKNOWN

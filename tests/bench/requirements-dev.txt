@@ -1,0 +1,4 @@
+# 시험 파일(서명한 PDF)을 만들 때만 쓴다. 제품에는 넣지 않는다. 설치 방법은 signed_pdf.py 맨 위.
+# pyHanko: MIT, PyMuPDF: AGPL-3.0(제품과 같음)
+pyHanko==0.38.3
+PyMuPDF==2.3
