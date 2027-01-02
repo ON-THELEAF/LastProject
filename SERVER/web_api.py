@@ -23,12 +23,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
+import numpy as np
 from PySide6.QtCore import Qt
 
 from Fuc.redact.redact import check_mask, copy_name, mask_value
 from Fuc.view.view import image_payload
 from DB import accounts, audit, result_log, storage
 from access import caller
+import checking
+import doc_checks
 import making
 
 log = logging.getLogger(__name__)
@@ -64,9 +67,9 @@ def _is_day(text) -> bool:
 REREAD = "양식 바꿔 다시 읽기"
 DELETED = "결과 삭제"
 IN_USE_SECONDS = accounts.SESSION_SECONDS      # 이 안에 읽거나 연 결과는 화면에 떠 있는 것으로 보고 저절로 지우지 않는다
-OWN = ("result_id", "owner", "read_at")      # 결과 파일에 서버가 적는 것. 화면에는 보내지 않고, 화면이 보낸 것도 쓰지 않는다
+OWN = ("result_id", "owner", "read_at", "checks")      # 결과 파일에 서버가 적는 것. 화면에는 보내지 않고, 화면이 보낸 것도 쓰지 않는다
 NO_RESULT = "저장된 결과가 없어요 — 목록을 새로 고쳐 주세요"
-AUDIT_KINDS = ("양식", "계정", "결과 값", "문서 만들기")
+AUDIT_KINDS = ("양식", "계정", "결과 값", "문서 만들기", "문서 검증")
 AUDIT_PAGE = 100
 DROPPED = {"type": "dropped"}      # 되돌린 읽기의 소식. 화면은 모르는 종류를 넘긴다
 
@@ -429,7 +432,8 @@ class Api:
             old, data = storage.read_result(Path(doc["json_path"]))
             doc, changes = result_log.stamp(old, doc, who)
             change = self._change(who, "결과 값", *result_log.summary(old or doc, changes), result_id=result.id) if changes else None
-            self.svc.save_doc({**doc, **result.marks()}, change, data)
+            checks = {"checks": old["checks"]} if old and "checks" in old else {}      # 검증 결과는 서버가 적은 것만
+            self.svc.save_doc({**{k: v for k, v in doc.items() if k not in OWN}, **checks, **result.marks()}, change, data)
 
     # ── 저장된 결과(FEAT-027·028·034, 결정 146). 여는 것은 읽은 사람만, 관리자는 목록과 삭제만 ──
     def prepare_results(self) -> dict:
@@ -837,6 +841,105 @@ class Api:
     def make_drop(self, id: str) -> None:
         """저장을 끝냈거나 취소했다: 만든 파일을 서버에서 지운다."""
         self.maker.drop(_me()[0], id)
+
+    # ── 문서 검증(결정 155~158). 켜졌고 인터넷이 될 때만. 밖으로 보내는 일은 checking에만 있다 ──
+    def check_status(self) -> dict:
+        return checking.status()
+
+    def _check_doc(self, path: str) -> tuple[dict, bytes, Result]:
+        """저장된 내 결과. 보낼 값은 화면이 아니라 여기서 고른다. _saving을 잡고 부른다."""
+        result = self._check_result_path({"json_path": path})
+        if path in self.rereading:
+            raise ValueError("양식을 바꿔 다시 읽는 중인 문서예요 — 끝난 뒤 검증하세요")
+        doc, data = storage.read_result(Path(path))
+        if doc is None:
+            raise ValueError(NO_RESULT)
+        return doc, data, result
+
+    def _keep_checks(self, path: str, change) -> dict:
+        """change(문서) → 새 검증 결과를 결과 파일에 함께 잠가 둔다(결정 158). 보관 기간이 지나면 같이 지워진다."""
+        with self._saving:
+            doc, data, _ = self._check_doc(path)
+            doc = {**doc, "checks": change(doc)}
+            storage.save_result({**doc, "json_path": path}, old=data)
+        return checking.view(doc)
+
+    def check_doc(self, path: str) -> dict:
+        """검증 화면에 보일 것: 보낼 값 미리 보기, 공식 사이트, 견줄 줄, 밖으로 보내지 않는 검사."""
+        checking.ready()
+        with self._saving:
+            doc = self._check_doc(path)[0]
+        try:
+            files = self._uploaded(doc.get("files") or [])
+            files = files if all(p.is_file() for p in files) else []
+        except ValueError:
+            files = []
+        pdfs = [p for p in files if p.suffix.lower() == ".pdf"]
+        local = [doc_checks.rrn_birth(doc["fields"]), doc_checks.date_order(doc["fields"], doc.get("doc_name")),
+                 *[doc_checks.signature(p.read_bytes()) for p in pdfs or files[:1]], *([] if files else [doc_checks.signature(b"")]),
+                 doc_checks.qr([np.asarray(page.convert("RGB")) for page in self.svc.load_pages(files)] if files else [])]
+        return {**checking.view(doc), "local": local}
+
+    def check_ask(self, path: str, id: str, values: list) -> dict:
+        """국세청 조회. values: 화면이 보여 준 보낼 값. 지금 결과의 값과 다르면 보내지 않는다. 기록을 먼저 남기고, 못 남기면 보내지 않는다."""
+        checking.ready()
+        who, key = caller.get().account, checking.settings()["key"]
+        with self._saving:
+            doc, _, result = self._check_doc(path)
+        item = next((x for x in checking.nts_plan(doc) if x["id"] == id), None)
+        if item is None or item["problem"]:
+            raise ValueError(item["problem"] if item else "조회할 사업자등록번호가 없어요")
+        if item["values"] != values:
+            raise ValueError("미리 본 뒤에 값이 바뀌었어요 — 보낼 값을 다시 확인하세요")
+        if not key:
+            raise ValueError("국세청 인증키가 없어요 — 관리자에게 넣어 달라고 하세요")
+        with audit.logged(who, "문서 검증", "국세청 진위확인" if item["kind"] == "validate" else "국세청 상태조회", result_log.form_name(doc), after="국세청", result_id=result.id):
+            pass
+        answer = checking.ask_nts(item, key, who.name)
+
+        def add(doc: dict) -> dict:
+            checks = doc.get("checks") or {}
+            return {**checks, "nts": {**(checks.get("nts") or {}), id: answer}}
+        return self._keep_checks(path, add)
+
+    def check_open(self, path: str, site: str) -> None:
+        """공식 조회 화면을 이 PC의 기본 브라우저로 연다."""
+        checking.ready()
+        with self._saving:
+            doc, _, result = self._check_doc(path)
+        problem = next((n["problem"] for n in checking.site_numbers(doc, site) if n["problem"]), "")
+        if problem:
+            raise ValueError(problem)
+        with audit.logged(caller.get().account, "문서 검증", "공식 조회 화면 열기", result_log.form_name(doc), after=checking.site(site)["name"], result_id=result.id):
+            checking.open_site(site)
+
+    def check_mark(self, path: str, site: str, marks: dict) -> dict:
+        """공식 화면과 견준 줄마다 [같음]/[다름]. 고른 것만 보내면 앞의 것에 더한다."""
+        checking.ready()
+        checking.site(site)
+        return self._keep_checks(path, lambda doc: checking.add_marks(doc, site, marks, caller.get().account.name))
+
+    def check_settings(self) -> dict:
+        """관리자 화면에 보일 것. 인증키는 있는지만 알린다."""
+        found = checking.settings()
+        return {**found, "key": bool(found["key"])}
+
+    def _set_check(self, action: str, **new) -> None:
+        with self._saving:
+            path = checking.settings_path()
+            old = path.read_bytes() if path.exists() else None
+            with self._change(caller.get().account, "문서 검증", action, "문서 검증 설정", admin=True) as undo:
+                now = checking.settings()
+                undo.append(lambda: storage.put_back(path, old))
+                checking.save_settings(**{"on": now["on"], "key": now["key"], **new})
+
+    def set_check(self, on: bool) -> None:
+        self._set_check("켜기" if on is True else "끄기", on=on is True)
+
+    def set_check_key(self, key: str) -> None:
+        """빈 글자면 지운다."""
+        key = checking.clean_key(key)
+        self._set_check("인증키 저장" if key else "인증키 삭제", key=key)
 
     # ── 문서 관리(양식) ──
     def list_templates(self) -> list[dict]:

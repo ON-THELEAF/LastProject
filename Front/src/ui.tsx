@@ -6,6 +6,7 @@ export type Screen =
   | "reader"
   | "pick"
   | "verify"
+  | "check"
   | "export"
   | "documents"
   | "register"

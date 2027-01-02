@@ -209,6 +209,19 @@ svc = DesktopService(models)
 - 변경 기록에는 누가·언제·몇 장만 적고, 관리자만 봐요.
 - Word 변환은 한 번에 한 건씩이에요. 한 건이 60초 넘게 멈추면 우리가 켠 Word만 끝내고 다음으로 가요.
 
+### 문서 검증 (웹 API, 결정 155~158)
+
+인터넷이 되고 관리자가 켰을 때만 돼요. 아니면 `{"error"}`가 와요.
+
+| 함수 | 하는 일 |
+|---|---|
+| `check_status()` | `{"on", "online"}`. 꺼져 있으면 인터넷은 보지 않아요 |
+| `check_doc(path)` | `{"key", "nts": [보낼 값과 앞의 결과], "sites": [공식 사이트 안내·번호·고른 것], "rows": [견줄 줄], "local": [밖으로 보내지 않는 검사]}` |
+| `check_ask(path, id, values)` | 국세청 조회. `values`는 화면이 보여 준 값 그대로. 지금 값과 다르면 보내지 않아요. 답은 `check_doc`에서 `local`만 뺀 것 |
+| `check_open(path, site)` | 공식 조회 화면을 기본 브라우저로 열기 |
+| `check_mark(path, site, marks)` | 줄마다 `같음`·`다름` 저장. 답은 `check_ask`와 같아요 |
+| `check_settings()` / `set_check(on)` / `set_check_key(key)` | 관리자만. 인증키는 있는지만 알려 주고, 빈 글자를 넣으면 지워요 |
+
 ### 워드 양식 관리
 
 | 함수 | 하는 일 |

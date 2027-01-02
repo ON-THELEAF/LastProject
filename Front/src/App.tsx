@@ -11,6 +11,7 @@ import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Admin, ChangePassword, ROLE, AuditLog } from "./admin";
 import { call, DATA_EXT, endSession, isUploading, pollStatus, report, type Doc, type PageImage, type Template } from "./api";
+import { Check } from "./check";
 import { DocumentManager } from "./documents";
 import { ExportPage } from "./export";
 import { FormList } from "./forms";
@@ -24,7 +25,7 @@ import { useReaderStore } from "./store";
 import { Status, type Screen } from "./ui";
 import { Verify } from "./verify";
 
-const READING: Screen[] = ["reader", "pick", "verify", "export"];
+const READING: Screen[] = ["reader", "pick", "verify", "check", "export"];
 const MENU: [Screen, string][] = [
   ["home", "홈"],
   ["reader", "문서 읽기"],
@@ -79,10 +80,12 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   };
 
   // '문서 읽기' 메뉴는 하던 단계로 돌아간다
+  const [checked, setChecked] = useState(""); // 문서 검증 중인 문서(json_path)
   const [step, setStep] = useState<Screen>("reader");
   const show = (s: Screen) => {
     dirty.current = false;
     setScreen(s);
+    if (["reader", "pick", "export"].includes(s)) setChecked(""); // 다른 메뉴에 다녀오는 것은 그대로 둔다
     if (READING.includes(s)) setStep(s);
   };
   // 양식을 그리던 중이면 한 번 묻고 나간다
@@ -164,7 +167,11 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
       {screen === "home" && <Home go={go} route={route} />}
       {screen === "reader" && <Reader go={go} store={store} blocked={server && !server.models_ok ? server.message : ""} />}
       {screen === "pick" && <Pick go={go} store={store} />}
-      {screen === "verify" && <Verify go={go} store={store} admin={admin} registered={registered} onRegister={register} />}
+      {screen === "verify" && <Verify go={go} store={store} admin={admin} registered={registered} onRegister={register} at={checked} onCheck={(doc) => {
+        setChecked(doc.json_path);
+        go("check");
+      }} />}
+      {screen === "check" && <Check go={go} store={store} path={checked} admin={admin} />}
       {screen === "export" && <ExportPage go={go} store={store} />}
       {screen === "audit" && !admin && <AuditLog own />}
       {screen === "documents" && (

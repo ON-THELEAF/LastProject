@@ -16,6 +16,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { call, needsFormCheck, reasonText, report, reviewCount, STATUS_LABEL, unreadText, type Doc, type Field, type PageImage } from "./api";
 import { shownCandidates } from "./candidates";
+import { CHECK_BLOCKED, useCheckStatus } from "./check";
 import type { ReaderStore } from "./store";
 import { Status, type Go } from "./ui";
 
@@ -66,7 +67,7 @@ function PageView({ doc, img, page, selected, onSelect }: { doc: Doc; img: PageI
 }
 
 // 값 자리만 잘라 크게(상자 둘레를 조금 넉넉히)
-function Crop({ f, img }: { f: Field; img?: PageImage }) {
+export function Crop({ f, img }: { f: Field; img?: PageImage }) {
   const b = f.line_box;
   if (!b || !img) return null;
   const pad = 20;
@@ -263,9 +264,11 @@ function FormBar({ doc, onChange }: { doc: Doc; onChange: (form: string) => void
   );
 }
 
-export function Verify({ go, store, admin, registered, onRegister }: { go: Go; store: ReaderStore; admin: boolean; registered: string[]; onRegister: (doc: Doc) => void }) {
+export function Verify({ go, store, admin, registered, onRegister, at, onCheck }: { go: Go; store: ReaderStore; admin: boolean; registered: string[]; onRegister: (doc: Doc) => void; at: string; onCheck: (doc: Doc) => void }) {
   const { docs, left } = store;
-  const start = Math.max(0, docs.findIndex((d) => reviewCount(d) > 0));
+  const back = docs.findIndex((d) => d.json_path === at); // 문서 검증에서 돌아오면 보던 문서부터
+  const start = back >= 0 ? back : Math.max(0, docs.findIndex((d) => reviewCount(d) > 0));
+  const check = useCheckStatus();
   const [current, setCurrent] = useState(start);
   const [selected, setSelected] = useState(() => firstOf(docs[start]));
   const [page, setPage] = useState(() => docs[start]?.fields[firstOf(docs[start])]?.page ?? 1);
@@ -337,7 +340,11 @@ export function Verify({ go, store, admin, registered, onRegister }: { go: Go; s
                 <Heading level={2}>읽은 결과 확인</Heading>
                 <Text color="secondary">남은 확인 {left}칸</Text>
               </HStack>
-              <Button label="내보내기" variant={left ? "secondary" : "primary"} onClick={() => go("export")} />
+              <HStack gap={2} vAlign="center">
+                {check && CHECK_BLOCKED(check) && <Text type="supporting">{CHECK_BLOCKED(check)}</Text>}
+                <Button label="문서 검증" isDisabled={!check || !!CHECK_BLOCKED(check) || rereading} onClick={() => onCheck(doc)} />
+                <Button label="내보내기" variant={left ? "secondary" : "primary"} onClick={() => go("export")} />
+              </HStack>
             </HStack>
             {!left && <Banner status="success" title="확인할 칸이 모두 끝났어요" description="내보내기를 눌러 엑셀로 저장하세요." />}
             {canRegister(doc) && !admin && <Banner status="info" title="이 서식을 자주 읽는다면 관리자에게 양식 등록을 부탁하세요" />}

@@ -29,7 +29,7 @@ from DB import accounts  # noqa: E402
 MAX_UPLOAD = 50 * 2**20      # 시험 문서 중 가장 큰 PDF 13.6MB, 휴대폰 사진 12.7MB
 MAX_JSON = 20 * 2**20      # 화면(api.ts)도 같은 값. 가장 큰 export_file은 쪽 글자 위치를 빼고 보낸다: 합성 200건이 최대 4.8MB(100쪽 빽빽), 빼지 않으면 10쪽×200건 26MB
 MAX_SMALL = 4 * 2**10      # 로그인하지 않은 사람도 보낼 수 있는 기능과 비밀번호를 받는 기능
-TAKES_PASSWORD = ("add_account", "reset_password", "change_password")
+TAKES_PASSWORD = ("add_account", "reset_password", "change_password", "set_check_key")
 LEAVES_WORK = ("upload", "read_start", "reread", "make_start")      # 답한 뒤에도 원본이나 읽기가 서버에 남는 기능
 NEED_LOGIN = {"error": "로그인이 필요해요", "login": True}      # 401은 실행하지 않았을 때만 준다: 화면이 다시 로그인한 뒤 같은 요청을 다시 보낸다
 TOO_LATE = {"error": "처리하는 사이에 로그인이 끝났어요 — 다시 해 주세요"}

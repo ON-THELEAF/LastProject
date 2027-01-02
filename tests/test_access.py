@@ -20,7 +20,8 @@ def test_who_can_call_what():
     """관리자 기능이 직원 줄로 잘못 옮겨지거나 로그인 없이 열리는 것이 생기지 않게 이름을 그대로 적는다."""
     assert {n for n, who in ACCESS.items() if who == "admin"} == {
         "blank_form", "propose_form", "form_texts", "register_form", "delete_form", "add_template", "remove_template",
-        "accounts", "add_account", "set_role", "reset_password", "delete_account", "suggest_boxes", "all_results", "set_keep_days"}
+        "accounts", "add_account", "set_role", "reset_password", "delete_account", "suggest_boxes", "all_results", "set_keep_days",
+        "check_settings", "set_check", "set_check_key"}
     assert {ACCESS["audit_list"], ACCESS["audit_values"]} == {"staff"}      # 무엇을 돌려줄지는 기능 안에서 가린다
     assert {n for n, who in ACCESS.items() if who == "open"} == {"session", "login", "first_admin"}
 
